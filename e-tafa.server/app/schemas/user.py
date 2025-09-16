@@ -1,11 +1,10 @@
 from pydantic import BaseModel, EmailStr
-from pydantic.types import constr
-from typing import Optional
 
 class UserCreate(BaseModel):
-    username: constr(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9]+$")
+    username: str
     email: EmailStr
-    password: constr(min_length=8)
+    password: str
+    default_language: str = "en"
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -14,9 +13,5 @@ class UserLogin(BaseModel):
 class UserResponse(BaseModel):
     user_id: int
     username: str
-    email: EmailStr
+    email: str
     default_language: str
-    created_at: str
-
-    class Config:
-        from_attributes = True  

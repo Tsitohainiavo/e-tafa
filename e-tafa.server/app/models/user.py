@@ -1,19 +1,14 @@
-from typing import Optional
-from datetime import datetime
+from sqlalchemy import Column, Integer, String, Boolean, TIMESTAMP
+from sqlalchemy.sql import func
+from app.config.database import Base
 
-class User:
-    def __init__(
-        self,
-        user_id: int,
-        username: str,
-        email: str,
-        password_hash: str,
-        default_language: str = "en",
-        created_at: Optional[datetime] = None
-    ):
-        self.user_id = user_id
-        self.username = username
-        self.email = email
-        self.password_hash = password_hash
-        self.default_language = default_language
-        self.created_at = created_at
+class User(Base):
+    __tablename__ = "USERS"
+    
+    USER_ID = Column(Integer, primary_key=True, index=True)
+    USERNAME = Column(String(50), unique=True, index=True)
+    PASSWORD_HASH = Column(String(255))
+    EMAIL = Column(String(100), unique=True, index=True)
+    DEFAULT_LANGUAGE = Column(String(5), default='en')
+    CREATED_AT = Column(TIMESTAMP, server_default=func.current_timestamp())
+    # IS_ACTIVE = Column(Boolean, default=True)

@@ -1,7 +1,5 @@
 from fastapi import APIRouter
-from app.controllers.auth_controller import AuthController  # Importation correcte
+from app.controllers import auth_controller
 
-router = APIRouter(prefix="/auth", tags=["auth"])
-controller = AuthController()
-
-router.include_router(controller.router)
+router = APIRouter()
+router.include_router(auth_controller.router, prefix="/auth", tags=["auth"])

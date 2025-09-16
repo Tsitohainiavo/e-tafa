@@ -1,21 +1,23 @@
 from fastapi import FastAPI
-from app.routers import auth, conversation
 from fastapi.middleware.cors import CORSMiddleware
+from app.routers import auth, chat
+from app.config.database import engine, Base
+import uvicorn
 
-app = FastAPI(title="E-Tafa API")
+Base.metadata.create_all(bind=engine)
 
-# Configurer CORS
+app = FastAPI()
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost"],  # URL de votre frontend React
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(auth.router)
-app.include_router(conversation.router)
+app.include_router(chat.router, prefix="/chat")
 
-@app.get("/")
-async def root():
-    return {"message": "Bienvenue sur l'API E-Tafa"}
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=8000)
