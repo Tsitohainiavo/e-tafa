@@ -1,0 +1,6 @@
+@e_tafa.API_HostAddress = http://localhost:5259
+
+GET {{e_tafa.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
