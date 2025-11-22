@@ -4,19 +4,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
-    AppBar, Toolbar, IconButton, TextField,
-    List, ListItem, ListItemAvatar, Avatar,
-    ListItemText, Badge, Box, Button,
+    AppBar, Toolbar, IconButton, TextField, CircularProgress,
+    List, ListItem, ListItemAvatar, Avatar, Dialog, DialogTitle,
+    ListItemText, Badge, Box, Button, DialogActions, Chip,
     Select, MenuItem, InputAdornment, Paper,
     useMediaQuery, ThemeProvider, createTheme,
-    Typography, Drawer, useTheme, Divider,
+    Typography, Drawer, useTheme, Divider, DialogContent,
     Switch, FormControlLabel, Menu, Popover,
     Snackbar, Alert
 } from '@mui/material';
 import {
     Search, Send, Language, ArrowBack,
     Circle as CircleOnline, CheckCircle,
-    Chat, People, Settings,
+    Chat, People, Settings, Edit,
     MoreVert, EmojiEmotions, AttachFile,
     Menu as MenuIcon, Logout, Close, GroupAdd,
     Archive, Block
@@ -227,6 +227,175 @@ const ChatPage = () => {
         navigate('/');
     };
 
+    // Ajouter cet état
+    const [groupNameModalOpen, setGroupNameModalOpen] = useState(false);
+    const [newGroupName, setNewGroupName] = useState('');
+
+    // Composant Modal pour changement de nom
+    const GroupNameModal = ({ open, onClose, currentName, onSave }) => {
+        const [name, setName] = useState(currentName);
+        const [saving, setSaving] = useState(false);
+
+        useEffect(() => {
+            setName(currentName);
+        }, [currentName]);
+
+        const handleSave = async () => {
+            if (name.trim() && name !== currentName) {
+                setSaving(true);
+                await onSave(name.trim());
+                setSaving(false);
+            }
+            onClose();
+        };
+
+        const handleClose = () => {
+            setName(currentName);
+            onClose();
+        };
+
+        return (
+            <Dialog
+                open={open}
+                onClose={handleClose}
+                maxWidth="sm"
+                fullWidth
+                PaperProps={{
+                    sx: {
+                        borderRadius: '12px',
+                        background: 'linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%)',
+                        boxShadow: '0 10px 40px rgba(0,0,0,0.1)'
+                    }
+                }}
+            >
+                <DialogTitle sx={{
+                    pb: 1,
+                    background: 'linear-gradient(135deg, #128C7E 0%, #25D366 100%)',
+                    color: 'white',
+                    position: 'relative',
+                    overflow: 'hidden'
+                }}>
+                    <Typography variant="h6" sx={{ fontWeight: 600, zIndex: 1, position: 'relative' }}>
+                        ✏️ Modifier le nom du groupe
+                    </Typography>
+                    <Box sx={{
+                        position: 'absolute',
+                        top: 0,
+                        right: 0,
+                        width: '100px',
+                        height: '100px',
+                        background: 'rgba(255,255,255,0.1)',
+                        borderRadius: '50%',
+                        transform: 'translate(30px, -30px)'
+                    }} />
+                </DialogTitle>
+
+                <DialogContent sx={{ pt: 3, pb: 2 }}>
+                    <Box sx={{ textAlign: 'center', mb: 2 }}>
+                        <Avatar sx={{
+                            width: 60,
+                            height: 60,
+                            mx: 'auto',
+                            mb: 2,
+                            background: 'linear-gradient(135deg, #128C7E 0%, #25D366 100%)',
+                            fontSize: '24px'
+                        }}>
+                            <Edit sx={{ fontSize: 30 }} />
+                        </Avatar>
+                        <Typography variant="body2" color="text.secondary">
+                            Donnez un nouveau nom à votre groupe
+                        </Typography>
+                    </Box>
+
+                    <TextField
+                        fullWidth
+                        variant="outlined"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Entrez le nouveau nom du groupe..."
+                        InputProps={{
+                            sx: {
+                                borderRadius: '8px',
+                                backgroundColor: '#f8f9fa',
+                                '&:focus-within': {
+                                    backgroundColor: 'white',
+                                    boxShadow: '0 0 0 2px #128C7E'
+                                }
+                            }
+                        }}
+                        inputProps={{
+                            maxLength: 50
+                        }}
+                        autoFocus
+                    />
+
+                    <Box sx={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        mt: 1,
+                        px: 1
+                    }}>
+                        <Typography variant="caption" color="text.secondary">
+                            {name.length}/50 caractères
+                        </Typography>
+                        {name !== currentName && name.trim() && (
+                            <Chip
+                                label="Modifié"
+                                size="small"
+                                color="primary"
+                                variant="outlined"
+                            />
+                        )}
+                    </Box>
+                </DialogContent>
+
+                <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+                    <Button
+                        onClick={handleClose}
+                        variant="outlined"
+                        sx={{
+                            borderRadius: '20px',
+                            textTransform: 'none',
+                            px: 3,
+                            borderColor: '#ddd',
+                            color: '#666'
+                        }}
+                    >
+                        Annuler
+                    </Button>
+                    <Button
+                        onClick={handleSave}
+                        variant="contained"
+                        disabled={!name.trim() || name === currentName || saving}
+                        sx={{
+                            borderRadius: '20px',
+                            textTransform: 'none',
+                            px: 3,
+                            background: 'linear-gradient(135deg, #128C7E 0%, #25D366 100%)',
+                            '&:hover': {
+                                background: 'linear-gradient(135deg, #0C7D6F 0%, #1DA851 100%)',
+                                boxShadow: '0 4px 12px rgba(18, 140, 126, 0.3)'
+                            },
+                            '&:disabled': {
+                                background: '#ccc'
+                            }
+                        }}
+                    >
+                        {saving ? (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                <CircularProgress size={16} color="inherit" />
+                                Enregistrement...
+                            </Box>
+                        ) : (
+                            'Enregistrer'
+                        )}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+        );
+    };
+
     // Start conversation with user
     const startConversation = async (user) => {
         try {
@@ -296,14 +465,14 @@ const ChatPage = () => {
 
         fetchMessages();
 
-        // Configuration SignalR CORRIGÉE
+        // Configuration SignalR améliorée avec reconnexion automatique
         const token = localStorage.getItem('token');
         const connection = new HubConnectionBuilder()
-            .withUrl(`http://localhost:5259/chatHub`, {  // ✅ SUPPRIMER le token de l'URL
-                accessTokenFactory: () => token  // ✅ Token seulement dans le header
+            .withUrl(`http://localhost:5259/chatHub`, {
+                accessTokenFactory: () => token
             })
             .configureLogging(LogLevel.Information)
-            .withAutomaticReconnect()
+            .withAutomaticReconnect([0, 2000, 5000, 10000, 30000]) // Stratégie de reconnexion
             .build();
 
         // Démarrage de la connexion
@@ -313,19 +482,14 @@ const ChatPage = () => {
                 console.log('✅ SignalR Connected');
                 setIsConnected(true);
 
-                // Attendre un peu avant de rejoindre la conversation
-                setTimeout(async () => {
-                    try {
-                        await connection.invoke('JoinConversation', activeChat);
-                        console.log(`✅ Joined conversation ${activeChat}`);
-                    } catch (joinError) {
-                        console.error('❌ Error joining conversation:', joinError);
-                    }
-                }, 500);
+                // Rejoindre la conversation
+                await connection.invoke('JoinConversation', activeChat);
+                console.log(`✅ Joined conversation ${activeChat}`);
 
             } catch (err) {
                 console.error('❌ SignalR Connection Error:', err);
                 setIsConnected(false);
+                // Tentative de reconnexion après 5 secondes
                 setTimeout(startConnection, 5000);
             }
         };
@@ -333,6 +497,7 @@ const ChatPage = () => {
         // Configuration des handlers d'événements
         connection.on('Connected', (data) => {
             console.log('✅ Hub Connected:', data);
+            setIsConnected(true);
         });
 
         connection.on('JoinedConversation', (data) => {
@@ -346,13 +511,41 @@ const ChatPage = () => {
                 [activeChat]: [...(prev[activeChat] || []), message]
             }));
 
+            // Mettre à jour la dernière conversation
             setConversations(prev =>
                 prev.map(conv =>
                     conv.conversationId === message.conversationId
-                        ? { ...conv, lastMessage: message.content, lastMessageTime: message.sentAt }
+                        ? {
+                            ...conv,
+                            lastMessage: message.content,
+                            lastMessageTime: message.sentAt
+                        }
                         : conv
                 )
             );
+        });
+
+        // NOUVEAU : Handler pour les mises à jour de nom de groupe
+        connection.on('GroupNameUpdated', (data) => {
+            console.log('🔄 Group name updated via WebSocket:', data);
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.conversationId === data.conversationId
+                        ? {
+                            ...conv,
+                            name: data.newName,
+                            displayName: data.newName
+                        }
+                        : conv
+                )
+            );
+
+            // Afficher une notification
+            setSnackbar({
+                open: true,
+                message: `Nom du groupe mis à jour: "${data.newName}"`,
+                severity: 'success'
+            });
         });
 
         connection.on('Error', (error) => {
@@ -362,6 +555,18 @@ const ChatPage = () => {
                 message: error.message || 'Erreur SignalR',
                 severity: 'error'
             });
+        });
+
+        connection.onreconnecting((error) => {
+            console.log('🔄 SignalR reconnecting...', error);
+            setIsConnected(false);
+        });
+
+        connection.onreconnected((connectionId) => {
+            console.log('✅ SignalR reconnected:', connectionId);
+            setIsConnected(true);
+            // Rejoindre à nouveau la conversation après reconnexion
+            connection.invoke('JoinConversation', activeChat);
         });
 
         // Démarrer la connexion
@@ -376,11 +581,85 @@ const ChatPage = () => {
                 connection.off('Connected');
                 connection.off('JoinedConversation');
                 connection.off('ReceiveMessage');
+                connection.off('GroupNameUpdated');
                 connection.off('Error');
                 connection.stop();
             }
         };
     }, [activeChat]);
+
+    // NOUVEAU : useEffect pour la connexion SignalR GLOBALE (sans dépendance activeChat)
+    useEffect(() => {
+        const token = localStorage.getItem('token');
+        const globalConnection = new HubConnectionBuilder()
+            .withUrl(`http://localhost:5259/chatHub`, {
+                accessTokenFactory: () => token
+            })
+            .configureLogging(LogLevel.Information)
+            .withAutomaticReconnect()
+            .build();
+
+        // Handler pour les nouvelles conversations (groupes)
+        globalConnection.on('NewConversation', (newConversation) => {
+            console.log('💬 New conversation received:', newConversation);
+
+            setConversations(prev => {
+                // Éviter les doublons
+                if (!prev.find(c => c.conversationId === newConversation.conversationId)) {
+                    console.log('✅ Adding new conversation to list');
+                    return [newConversation, ...prev];
+                }
+                console.log('ℹ️ Conversation already exists, skipping');
+                return prev;
+            });
+        });
+
+        // Handler pour les mises à jour de nom de groupe
+        // NOUVEAU : Handler pour les mises à jour de nom de groupe
+        globalConnection.on('GroupNameUpdated', (data) => {
+            console.log('🔄 Group name updated via WebSocket:', data);
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.conversationId === data.conversationId
+                        ? {
+                            ...conv,
+                            name: data.newName,
+                            displayName: data.newName
+                        }
+                        : conv
+                )
+            );
+
+            // Afficher une notification
+            setSnackbar({
+                open: true,
+                message: `Nom du groupe mis à jour: "${data.newName}"`,
+                severity: 'success'
+            });
+        });
+
+        // Démarrer la connexion globale
+        const startGlobalConnection = async () => {
+            try {
+                await globalConnection.start();
+                console.log('✅ Global SignalR connection established');
+            } catch (err) {
+                console.error('❌ Global SignalR connection failed:', err);
+                setTimeout(startGlobalConnection, 5000);
+            }
+        };
+
+        startGlobalConnection();
+
+        // Cleanup
+        return () => {
+            if (globalConnection) {
+                globalConnection.off('NewConversation');
+                globalConnection.off('GroupNameUpdated');
+                globalConnection.stop();
+            }
+        };
+    }, []); // ← Pas de dépendances, s'exécute une seule fois au montage
 
     // Send message avec SignalR
     const handleSend = async () => {
@@ -490,28 +769,48 @@ const ChatPage = () => {
 
     // Create new group - VERSION CORRIGÉE
     const handleCreateGroup = async () => {
-        if (selectedUsers.length === 0) return;
+        // Vérifier qu'il y a au moins 2 autres utilisateurs (3 membres minimum)
+        if (selectedUsers.length < 2) {
+            setSnackbar({
+                open: true,
+                message: 'Un groupe doit contenir au moins 3 membres (vous inclus)',
+                severity: 'warning'
+            });
+            return;
+        }
 
         try {
-            const groupName = selectedUsers.map(user => user.username.split(' ')[0]).join(', ');
+            // Inclure le créateur dans la liste des noms
+            const allUserNames = [
+                currentUser.username,
+                ...selectedUsers.map(user => user.username.split(' ')[0])
+            ];
 
-            // CORRECTION : Créer un tableau simple d'IDs utilisateur
+            const groupName = allUserNames.join(', ');
+
+            // Inclure le créateur dans les participants
             const allParticipantIds = [
+                currentUser.userId,
                 ...selectedUsers.map(user => user.userId)
             ];
 
-            console.log('Group Participant IDs:', allParticipantIds);
-            console.log('Group Name:', groupName);
+            console.log('Group creation data:', {
+                name: groupName,
+                isGroup: true,
+                participantIds: allParticipantIds,
+                totalMembers: allParticipantIds.length
+            });
 
             const response = await axiosInstance.post('/conversation/conversations', {
                 Name: groupName,
                 IsGroup: true,
-                ParticipantIds: allParticipantIds // Tableau simple d'IDs
+                ParticipantIds: allParticipantIds
             });
 
-            console.log('Group created successfully:', response.data);
+            console.log('✅ Group created successfully:', response.data);
 
-            setConversations([response.data, ...conversations]);
+            // Mettre à jour les conversations localement
+            setConversations(prev => [response.data, ...prev]);
             setSelectedUsers([]);
             setGroupSearch('');
             setNewGroupOpen(false);
@@ -520,27 +819,72 @@ const ChatPage = () => {
 
             setSnackbar({
                 open: true,
-                message: 'Groupe créé avec succès.',
+                message: `Groupe "${groupName}" créé avec succès`,
                 severity: 'success'
             });
-        } catch (error) {
-            console.error('Error creating group:', error);
-            console.error('Error response:', error.response);
 
-            if (error.response?.data?.errors) {
-                console.error('Validation errors:', error.response.data.errors);
+        } catch (error) {
+            console.error('❌ Error creating group:', error);
+
+            if (error.response?.status === 400) {
+                const errorMsg = error.response.data?.message || 'Ce groupe existe peut-être déjà';
                 setSnackbar({
                     open: true,
-                    message: `Erreur de validation: ${JSON.stringify(error.response.data.errors)}`,
+                    message: errorMsg,
                     severity: 'error'
                 });
             } else {
                 setSnackbar({
                     open: true,
-                    message: 'Erreur lors de la création du groupe.',
+                    message: 'Erreur lors de la création du groupe',
                     severity: 'error'
                 });
             }
+        }
+    };
+
+    const handleEditGroupName = () => {
+        const currentConv = conversations.find(c => c.conversationId === activeChat);
+        if (currentConv) {
+            setNewGroupName(currentConv.name);
+            setGroupNameModalOpen(true);
+        }
+        handlePeopleMenuClose();
+    };
+
+    const updateGroupName = async (conversationId, newName) => {
+        try {
+            if (!connection || !isConnected) {
+                // Fallback vers l'API REST si WebSocket n'est pas disponible
+                await axiosInstance.put(`/conversation/conversations/${conversationId}/name`, {
+                    newName: newName
+                });
+            } else {
+                // Utiliser WebSocket pour une mise à jour en temps réel
+                await connection.invoke('UpdateGroupName', conversationId, newName);
+            }
+
+            // Mettre à jour localement immédiatement pour un feedback rapide
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.conversationId === conversationId
+                        ? { ...conv, name: newName, displayName: newName }
+                        : conv
+                )
+            );
+
+            setSnackbar({
+                open: true,
+                message: 'Nom du groupe modifié avec succès',
+                severity: 'success'
+            });
+        } catch (error) {
+            console.error('Error updating group name:', error);
+            setSnackbar({
+                open: true,
+                message: 'Erreur lors de la modification du nom',
+                severity: 'error'
+            });
         }
     };
 
@@ -1510,6 +1854,13 @@ const ChatPage = () => {
                                             }}
                                         >
                                             <Box sx={{ p: 1 }}>
+                                                {/* Option pour modifier le nom du groupe */}
+                                                {conversations.find(c => c.conversationId === activeChat)?.isGroup && (
+                                                    <MenuItem onClick={handleEditGroupName}>
+                                                        <Edit sx={{ mr: 1, color: '#128C7E' }} />
+                                                        Modifier le nom du groupe
+                                                    </MenuItem>
+                                                )}
                                                 <MenuItem onClick={handleBlockUser}>
                                                     <Block sx={{ mr: 1, color: '#f44336' }} />
                                                     Bloquer l'utilisateur
@@ -1813,8 +2164,16 @@ const ChatPage = () => {
                     {snackbar.message}
                 </Alert>
             </Snackbar>
+            {/* Ajouter ceci avec les autres composants à la fin du return */}
+            <GroupNameModal
+                open={groupNameModalOpen}
+                onClose={() => setGroupNameModalOpen(false)}
+                currentName={newGroupName}
+                onSave={(newName) => updateGroupName(activeChat, newName)}
+            />
         </ThemeProvider>
     );
 };
 
 export default ChatPage;
+

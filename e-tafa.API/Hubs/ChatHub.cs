@@ -208,6 +208,129 @@ namespace ChatApp.API.Hubs
             }
         }
 
+        public async Task CreateGroup(string groupName, List<int> participantIds)
+        {
+            try
+            {
+                if (!Context.Items.TryGetValue("UserId", out var userIdObj) || userIdObj == null)
+                {
+                    await Clients.Caller.SendAsync("Error", new { message = "Utilisateur non authentifié" });
+                    return;
+                }
+
+                var userId = (int)userIdObj;
+
+                // Inclure le créateur dans les participants
+                var allParticipantIds = new List<int> { userId };
+                allParticipantIds.AddRange(participantIds);
+
+                // Vérifier le nombre minimum de membres
+                if (allParticipantIds.Count < 3)
+                {
+                    await Clients.Caller.SendAsync("Error", new { message = "Un groupe doit contenir au moins 3 membres" });
+                    return;
+                }
+
+                // Créer la conversation
+                var conversation = new Conversation
+                {
+                    Name = groupName,
+                    IsGroup = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _context.Conversations.Add(conversation);
+                await _context.SaveChangesAsync();
+
+                // Ajouter tous les participants
+                var conversationParticipants = allParticipantIds.Select(participantId => new ConversationParticipant
+                {
+                    ConversationId = conversation.ConversationId,
+                    UserId = participantId,
+                    JoinedAt = DateTime.UtcNow
+                }).ToList();
+
+                _context.ConversationParticipants.AddRange(conversationParticipants);
+                await _context.SaveChangesAsync();
+
+                // Notifier tous les participants du nouveau groupe
+                foreach (var participantId in allParticipantIds)
+                {
+                    await Clients.User(participantId.ToString()).SendAsync("NewConversation", new
+                    {
+                        ConversationId = conversation.ConversationId,
+                        Name = groupName,
+                        IsGroup = true,
+                        CreatedAt = conversation.CreatedAt,
+                        LastMessage = "",
+                        LastMessageTime = (DateTime?)null,
+                        UnreadCount = 0
+                    });
+                }
+
+                Console.WriteLine($"✅ Group '{groupName}' created by user {userId}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ Error creating group: {ex.Message}");
+                await Clients.Caller.SendAsync("Error", new { message = "Erreur lors de la création du groupe" });
+            }
+        }
+
+        public async Task UpdateGroupName(int conversationId, string newName)
+        {
+            try
+            {
+                if (!Context.Items.TryGetValue("UserId", out var userIdObj) || userIdObj == null)
+                {
+                    await Clients.Caller.SendAsync("Error", new { message = "Utilisateur non authentifié" });
+                    return;
+                }
+
+                var userId = (int)userIdObj;
+
+                // Vérifier que l'utilisateur est bien dans la conversation
+                var isParticipant = await _context.ConversationParticipants
+                    .AnyAsync(cp => cp.ConversationId == conversationId && cp.UserId == userId);
+
+                if (!isParticipant)
+                {
+                    await Clients.Caller.SendAsync("Error", new { message = "Vous n'êtes pas participant de cette conversation" });
+                    return;
+                }
+
+                // Vérifier que c'est bien un groupe
+                var conversation = await _context.Conversations
+                    .FirstOrDefaultAsync(c => c.ConversationId == conversationId && c.IsGroup);
+
+                if (conversation == null)
+                {
+                    await Clients.Caller.SendAsync("Error", new { message = "Conversation de groupe non trouvée" });
+                    return;
+                }
+
+                // Mettre à jour le nom
+                conversation.Name = newName;
+                await _context.SaveChangesAsync();
+
+                // Notifier tous les participants du changement de nom
+                await Clients.Group(conversationId.ToString()).SendAsync("GroupNameUpdated", new
+                {
+                    ConversationId = conversationId,
+                    NewName = newName,
+                    UpdatedBy = userId,
+                    UpdatedAt = DateTime.UtcNow
+                });
+
+                Console.WriteLine($"✅ Group name updated to '{newName}' by user {userId}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ Error updating group name: {ex.Message}");
+                await Clients.Caller.SendAsync("Error", new { message = "Erreur lors de la mise à jour du nom" });
+            }
+        }
+
         public override async Task OnDisconnectedAsync(Exception exception)
         {
             if (exception != null)

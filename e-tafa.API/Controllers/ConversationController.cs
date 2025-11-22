@@ -107,22 +107,62 @@ namespace ChatApp.API.Controllers
                 return Unauthorized("Token invalide ou manquant");
             }
 
-            // Pour les conversations privées, vérifier si une conversation existe déjà
-            if (!request.IsGroup && request.ParticipantIds.Count == 1)
+            // Pour les groupes
+            if (request.IsGroup)
             {
-                var otherUserId = request.ParticipantIds.First();
-                var existingConversation = await _context.ConversationParticipants
-                    .Where(cp => cp.UserId == userId &&
-                                _context.ConversationParticipants
-                                    .Any(cp2 => cp2.ConversationId == cp.ConversationId &&
-                                               cp2.UserId == otherUserId))
-                    .Select(cp => cp.Conversation)
-                    .Where(c => !c.IsGroup && c.Participants.Count == 2)
+                // Vérifier le nombre minimum de membres (3 minimum)
+                var allParticipantIds = new List<int> { userId.Value };
+                allParticipantIds.AddRange(request.ParticipantIds);
+
+                // DÉDUPLIQUER la liste des participants
+                allParticipantIds = allParticipantIds.Distinct().ToList();
+
+                if (allParticipantIds.Count < 3)
+                {
+                    return BadRequest("Un groupe doit contenir au moins 3 membres");
+                }
+
+                // Vérifier si un groupe identique existe déjà
+                var existingGroup = await _context.Conversations
+                    .Where(c => c.IsGroup && c.Name == request.Name)
+                    .Include(c => c.Participants)
                     .FirstOrDefaultAsync();
 
-                if (existingConversation != null)
+                if (existingGroup != null)
                 {
-                    return await GetConversationDto(existingConversation.ConversationId, userId.Value);
+                    var existingParticipantIds = existingGroup.Participants.Select(p => p.UserId).OrderBy(id => id).ToList();
+                    var newParticipantIds = allParticipantIds.OrderBy(id => id).ToList();
+
+                    // Vérifier si les participants sont identiques
+                    if (existingParticipantIds.SequenceEqual(newParticipantIds))
+                    {
+                        return BadRequest("Un groupe avec les mêmes membres existe déjà");
+                    }
+                }
+            }
+            else
+            {
+                // Logique existante pour les conversations individuelles
+                if (request.ParticipantIds.Count == 1)
+                {
+                    var otherUserId = request.ParticipantIds.First();
+
+                    // DÉDUPLIQUER pour les conversations individuelles aussi
+                    var participantIds = new List<int> { userId.Value, otherUserId }.Distinct().ToList();
+
+                    var existingConversation = await _context.ConversationParticipants
+                        .Where(cp => cp.UserId == userId &&
+                                    _context.ConversationParticipants
+                                        .Any(cp2 => cp2.ConversationId == cp.ConversationId &&
+                                                   cp2.UserId == otherUserId))
+                        .Select(cp => cp.Conversation)
+                        .Where(c => !c.IsGroup && c.Participants.Count == 2)
+                        .FirstOrDefaultAsync();
+
+                    if (existingConversation != null)
+                    {
+                        return await GetConversationDto(existingConversation.ConversationId, userId.Value);
+                    }
                 }
             }
 
@@ -130,19 +170,18 @@ namespace ChatApp.API.Controllers
             string conversationName;
             if (request.IsGroup)
             {
-                conversationName = request.Name ?? "New Group";
+                conversationName = request.Name ?? "Nouveau groupe";
             }
             else
             {
-                // Pour les conversations individuelles, utiliser le nom de l'autre utilisateur
                 var otherUserId = request.ParticipantIds.First();
                 var otherUser = await _context.Users.FindAsync(otherUserId);
-                conversationName = otherUser?.Username ?? "Private Chat";
+                conversationName = otherUser?.Username ?? "Discussion privée";
             }
 
             var conversation = new Conversation
             {
-                Name = conversationName, // Toujours un nom non-null
+                Name = conversationName,
                 IsGroup = request.IsGroup,
                 CreatedAt = DateTime.UtcNow
             };
@@ -150,24 +189,18 @@ namespace ChatApp.API.Controllers
             _context.Conversations.Add(conversation);
             await _context.SaveChangesAsync();
 
-            // Ajouter le créateur comme participant
-            var participants = new List<ConversationParticipant>
-            {
-                new ConversationParticipant
-                {
-                    ConversationId = conversation.ConversationId,
-                    UserId = userId.Value,
-                    JoinedAt = DateTime.UtcNow
-                }
-            };
+            // CORRECTION : DÉDUPLIQUER les participants avant de les ajouter
+            var uniqueParticipantIds = new List<int> { userId.Value };
+            uniqueParticipantIds.AddRange(request.ParticipantIds);
+            uniqueParticipantIds = uniqueParticipantIds.Distinct().ToList();
 
-            // Ajouter les autres participants
-            participants.AddRange(request.ParticipantIds.Select(participantId => new ConversationParticipant
+            // Ajouter TOUS les participants (créateur inclus) après déduplication
+            var participants = uniqueParticipantIds.Select(participantId => new ConversationParticipant
             {
                 ConversationId = conversation.ConversationId,
                 UserId = participantId,
                 JoinedAt = DateTime.UtcNow
-            }));
+            }).ToList();
 
             _context.ConversationParticipants.AddRange(participants);
             await _context.SaveChangesAsync();
@@ -442,6 +475,51 @@ namespace ChatApp.API.Controllers
 
             await _context.SaveChangesAsync();
             return Ok("Conversation supprimée avec succès");
+        }
+
+        [HttpPut("conversations/{conversationId}/name")]
+        public async Task<ActionResult> UpdateGroupName(int conversationId, UpdateGroupNameRequest request)
+        {
+            var userId = GetUserIdFromToken();
+            if (userId == null)
+            {
+                return Unauthorized("Token invalide ou manquant");
+            }
+
+            try
+            {
+                var conversation = await _context.Conversations
+                    .FirstOrDefaultAsync(c => c.ConversationId == conversationId && c.IsGroup);
+
+                if (conversation == null)
+                {
+                    return NotFound("Conversation de groupe non trouvée");
+                }
+
+                // Vérifier que l'utilisateur est participant
+                var isParticipant = await _context.ConversationParticipants
+                    .AnyAsync(cp => cp.ConversationId == conversationId && cp.UserId == userId);
+
+                if (!isParticipant)
+                {
+                    return Forbid();
+                }
+
+                conversation.Name = request.NewName;
+                await _context.SaveChangesAsync();
+
+                return Ok(new { message = "Nom du groupe mis à jour avec succès" });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error updating group name: {ex.Message}");
+                return StatusCode(500, "Erreur lors de la mise à jour du nom");
+            }
+        }
+
+        public class UpdateGroupNameRequest
+        {
+            public string NewName { get; set; } = string.Empty;
         }
 
         private async Task<ConversationDto> GetConversationDto(int conversationId, int userId)
