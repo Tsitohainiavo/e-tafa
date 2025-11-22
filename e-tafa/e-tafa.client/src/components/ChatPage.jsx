@@ -488,26 +488,28 @@ const ChatPage = () => {
         user.email.toLowerCase().includes(search.toLowerCase())
     );
 
-    // Create new group
+    // Create new group - VERSION CORRIGÉE
     const handleCreateGroup = async () => {
         if (selectedUsers.length === 0) return;
 
         try {
             const groupName = selectedUsers.map(user => user.username.split(' ')[0]).join(', ');
 
-            // Inclure le currentUser dans les participants du groupe
-            // ET dédupliquer la liste
+            // CORRECTION : Créer un tableau simple d'IDs utilisateur
             const allParticipantIds = [
-                selectedUsers.map(user => user.userId)
-            ].filter((value, index, self) => self.indexOf(value) === index);
+                ...selectedUsers.map(user => user.userId)
+            ];
 
             console.log('Group Participant IDs:', allParticipantIds);
+            console.log('Group Name:', groupName);
 
             const response = await axiosInstance.post('/conversation/conversations', {
                 Name: groupName,
                 IsGroup: true,
-                ParticipantIds: allParticipantIds // Liste dédupliquée
+                ParticipantIds: allParticipantIds // Tableau simple d'IDs
             });
+
+            console.log('Group created successfully:', response.data);
 
             setConversations([response.data, ...conversations]);
             setSelectedUsers([]);
@@ -523,14 +525,22 @@ const ChatPage = () => {
             });
         } catch (error) {
             console.error('Error creating group:', error);
+            console.error('Error response:', error.response);
+
             if (error.response?.data?.errors) {
                 console.error('Validation errors:', error.response.data.errors);
+                setSnackbar({
+                    open: true,
+                    message: `Erreur de validation: ${JSON.stringify(error.response.data.errors)}`,
+                    severity: 'error'
+                });
+            } else {
+                setSnackbar({
+                    open: true,
+                    message: 'Erreur lors de la création du groupe.',
+                    severity: 'error'
+                });
             }
-            setSnackbar({
-                open: true,
-                message: 'Erreur lors de la création du groupe.',
-                severity: 'error'
-            });
         }
     };
 
@@ -1552,58 +1562,91 @@ const ChatPage = () => {
                                 padding: { xs: '8px', sm: '16px' },
                                 display: 'flex',
                                 flexDirection: 'column',
-                                gap: '8px',
+                                gap: '4px',
                                 '&::-webkit-scrollbar': { width: '6px' },
                                 '&::-webkit-scrollbar-thumb': { backgroundColor: '#C5C5C5', borderRadius: '3px' },
                                 overflowX: 'hidden'
                             }}>
-                                {(messages[activeChat] || []).map((msg) => (
-                                    <Box
-                                        key={msg.messageId}
-                                        sx={{
-                                            display: 'flex',
-                                            justifyContent: msg.senderId === currentUser.userId ? 'flex-end' : 'flex-start',
-                                            marginBottom: '8px',
-                                            maxWidth: { xs: '80%', sm: '70%' },
-                                            width: 'fit-content'
-                                        }}
-                                    >
-                                        <Paper sx={{
-                                            padding: { xs: '6px 10px', sm: '8px 12px' },
-                                            backgroundColor: msg.senderId === currentUser.userId ? '#DCF8C6' : 'background.paper',
-                                            borderRadius: msg.senderId === currentUser.userId ? '7.5px 0 7.5px 7.5px' : '0 7.5px 7.5px 7.5px',
-                                            boxShadow: '0 1px 0.5px rgba(0,0,0,0.13)',
-                                            maxWidth: '100%',
-                                            wordBreak: 'break-word',
-                                        }}>
-                                            <Typography sx={{
-                                                fontSize: { xs: '0.85rem', sm: '0.9rem' },
-                                                lineHeight: 1.4
-                                            }}>
-                                                {msg.content}
-                                            </Typography>
-                                            <Box sx={{
+                                {(messages[activeChat] || []).map((msg, index, array) => {
+                                    const isCurrentUser = msg.senderId === currentUser.userId;
+                                    const currentConversation = conversations.find(c => c.conversationId === activeChat);
+                                    const isGroup = currentConversation?.isGroup;
+
+                                    // Vérifier si le message précédent est du même expéditeur
+                                    const prevMessage = index > 0 ? array[index - 1] : null;
+                                    const isSameSenderAsPrevious = prevMessage && prevMessage.senderId === msg.senderId;
+
+                                    return (
+                                        <Box
+                                            key={msg.messageId}
+                                            sx={{
                                                 display: 'flex',
-                                                justifyContent: 'flex-end',
-                                                marginTop: '4px',
-                                                alignItems: 'center'
-                                            }}>
-                                                <Typography variant="caption" sx={{
-                                                    fontSize: { xs: '0.65rem', sm: '0.7rem' }
-                                                }}>
-                                                    {new Date(msg.sentAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                                                justifyContent: isCurrentUser ? 'flex-end' : 'flex-start',
+                                                marginBottom: '4px',
+                                                maxWidth: { xs: '80%', sm: '70%' },
+                                                width: 'fit-content',
+                                                flexDirection: 'column',
+                                                alignItems: isCurrentUser ? 'flex-end' : 'flex-start'
+                                            }}
+                                        >
+                                            {/* Nom de l'expéditeur pour les groupes (uniquement pour les autres utilisateurs et si changement d'expéditeur) */}
+                                            {isGroup && !isCurrentUser && !isSameSenderAsPrevious && (
+                                                <Typography
+                                                    variant="caption"
+                                                    sx={{
+                                                        fontSize: '0.75rem',
+                                                        color: '#128C7E',
+                                                        marginBottom: '2px',
+                                                        marginLeft: '8px',
+                                                        fontWeight: 600,
+                                                        padding: '0 4px'
+                                                    }}
+                                                >
+                                                    {msg.senderUsername}
                                                 </Typography>
-                                                {msg.senderId === currentUser.userId && (
-                                                    <CheckCircle sx={{
-                                                        marginLeft: '4px',
-                                                        color: '#3B4A54',
-                                                        fontSize: { xs: '0.8rem', sm: '0.9rem' }
-                                                    }} />
-                                                )}
-                                            </Box>
-                                        </Paper>
-                                    </Box>
-                                ))}
+                                            )}
+
+                                            <Paper sx={{
+                                                padding: { xs: '6px 10px', sm: '8px 12px' },
+                                                backgroundColor: isCurrentUser ? '#DCF8C6' : 'background.paper',
+                                                borderRadius: isCurrentUser ?
+                                                    (isSameSenderAsPrevious ? '7.5px 0 7.5px 7.5px' : '7.5px 7.5px 0 7.5px') :
+                                                    (isSameSenderAsPrevious ? '0 7.5px 7.5px 7.5px' : '7.5px 7.5px 7.5px 0'),
+                                                boxShadow: '0 1px 0.5px rgba(0,0,0,0.13)',
+                                                maxWidth: '100%',
+                                                wordBreak: 'break-word',
+                                                marginTop: isSameSenderAsPrevious ? '1px' : '4px'
+                                            }}>
+                                                <Typography sx={{
+                                                    fontSize: { xs: '0.85rem', sm: '0.9rem' },
+                                                    lineHeight: 1.4
+                                                }}>
+                                                    {msg.content}
+                                                </Typography>
+                                                <Box sx={{
+                                                    display: 'flex',
+                                                    justifyContent: 'flex-end',
+                                                    marginTop: '4px',
+                                                    alignItems: 'center',
+                                                    gap: '4px'
+                                                }}>
+                                                    <Typography variant="caption" sx={{
+                                                        fontSize: '0.65rem',
+                                                        color: isCurrentUser ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.4)'
+                                                    }}>
+                                                        {new Date(msg.sentAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                                                    </Typography>
+                                                    {isCurrentUser && (
+                                                        <CheckCircle sx={{
+                                                            color: '#3B4A54',
+                                                            fontSize: '0.8rem'
+                                                        }} />
+                                                    )}
+                                                </Box>
+                                            </Paper>
+                                        </Box>
+                                    );
+                                })}
                             </Box>
 
                             {/* Message Input */}
