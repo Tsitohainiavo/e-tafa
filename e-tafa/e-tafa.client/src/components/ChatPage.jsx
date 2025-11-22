@@ -479,7 +479,7 @@ const ChatPage = () => {
 
     // Search functionality
     const filteredConversations = getFilteredConversations().filter(conv =>
-        conv.name.toLowerCase().includes(search.toLowerCase()) ||
+        conv.displayName.toLowerCase().includes(search.toLowerCase()) ||
         (conv.lastMessage && conv.lastMessage.toLowerCase().includes(search.toLowerCase()))
     );
 
@@ -562,7 +562,7 @@ const ChatPage = () => {
 
             await axiosInstance.post('/conversation/conversations/block', { blocked_user_id: otherUserId });
             const blockedUser = users.find(u => u.userId === otherUserId);
-            setBlockedUsers([...blockedUsers, { userId: otherUserId, username: blockedUser?.username || conv.name }]);
+            setBlockedUsers([...blockedUsers, { userId: otherUserId, username: blockedUser?.username || conv.displayName }]);
             setConversations(conversations.filter(c => c.conversationId !== activeChat));
             setActiveChat(null);
             handlePeopleMenuClose();
@@ -1129,7 +1129,7 @@ const ChatPage = () => {
                                                 width: { xs: '40px', sm: '45px' },
                                                 height: { xs: '40px', sm: '45px' }
                                             }}>
-                                                {conv.isGroup ? 'G' : conv.name[0]}
+                                                {conv.isGroup ? 'G' : conv.displayName[0]}
                                             </Avatar>
                                         </ListItemAvatar>
                                         <ListItemText
@@ -1142,7 +1142,7 @@ const ChatPage = () => {
                                                     textOverflow: 'ellipsis',
                                                     whiteSpace: 'nowrap'
                                                 }}>
-                                                    {conv.name}
+                                                    {conv.displayName}
                                                 </Typography>
                                             }
                                             secondary={
@@ -1215,7 +1215,7 @@ const ChatPage = () => {
                                                     width: { xs: '40px', sm: '45px' },
                                                     height: { xs: '40px', sm: '45px' }
                                                 }}>
-                                                    {conv.isGroup ? 'G' : conv.name[0]}
+                                                    {conv.isGroup ? 'G' : conv.displayName[0]}
                                                 </Avatar>
                                             </Badge>
                                         </ListItemAvatar>
@@ -1229,7 +1229,7 @@ const ChatPage = () => {
                                                     textOverflow: 'ellipsis',
                                                     whiteSpace: 'nowrap'
                                                 }}>
-                                                    {conv.name}
+                                                    {conv.isGroup ? conv.name : conv.displayName}
                                                 </Typography>
                                             }
                                             secondary={
@@ -1462,7 +1462,7 @@ const ChatPage = () => {
                                                 whiteSpace: 'nowrap',
                                                 color: 'text.primary'
                                             }}>
-                                                {conversations.find(c => c.conversationId === activeChat)?.name}
+                                                {conversations.find(c => c.conversationId === activeChat)?.displayName}
                                             </Typography>
                                         }
                                         secondary={
@@ -1715,7 +1715,7 @@ const ChatPage = () => {
                                     fontSize: { xs: '0.85rem', sm: '0.9rem', md: '1rem' },
                                     marginLeft: 'auto',
                                     marginRight: 'auto'
-                                }}>
+                                    }}>
                                     Sélectionnez une conversation pour commencer à discuter
                                 </Typography>
                                 <Button

@@ -50,7 +50,6 @@ namespace ChatApp.API.Controllers
                 return Unauthorized("Token invalide ou manquant");
             }
 
-            // Correction de la requête LINQ - Include doit être avant Select
             var conversations = await _context.ConversationParticipants
                 .Where(cp => cp.UserId == userId)
                 .Select(cp => cp.ConversationId)
@@ -67,15 +66,18 @@ namespace ChatApp.API.Controllers
                 .Select(c => new ConversationDto
                 {
                     ConversationId = c.ConversationId,
-                    Name = c.Name ?? (c.IsGroup ?
-                        string.Join(", ", c.Participants
+                    Name = c.Name, // Nom original (pour les groupes)
+                    DisplayName = c.IsGroup ?
+                        (c.Name ?? string.Join(", ", c.Participants
                             .Where(p => p.UserId != userId)
                             .Select(p => p.User.Username)
                             .Take(3)) +
-                        (c.Participants.Count > 4 ? "..." : "") :
+                            (c.Participants.Count > 4 ? "..." : "")) :
+                        // Pour les conversations individuelles : nom de l'autre utilisateur
                         c.Participants
-                            .FirstOrDefault(p => p.UserId != userId)
-                            .User.Username ?? "Unknown"),
+                            .Where(p => p.UserId != userId)
+                            .Select(p => p.User.Username)
+                            .FirstOrDefault() ?? "Unknown",
                     IsGroup = c.IsGroup,
                     CreatedAt = c.CreatedAt,
                     LastMessage = c.Messages.FirstOrDefault() != null ? c.Messages.First().Content : "",
@@ -124,9 +126,23 @@ namespace ChatApp.API.Controllers
                 }
             }
 
+            // Générer un nom pour la conversation
+            string conversationName;
+            if (request.IsGroup)
+            {
+                conversationName = request.Name ?? "New Group";
+            }
+            else
+            {
+                // Pour les conversations individuelles, utiliser le nom de l'autre utilisateur
+                var otherUserId = request.ParticipantIds.First();
+                var otherUser = await _context.Users.FindAsync(otherUserId);
+                conversationName = otherUser?.Username ?? "Private Chat";
+            }
+
             var conversation = new Conversation
             {
-                Name = request.Name,
+                Name = conversationName, // Toujours un nom non-null
                 IsGroup = request.IsGroup,
                 CreatedAt = DateTime.UtcNow
             };
@@ -440,15 +456,17 @@ namespace ChatApp.API.Controllers
                 .Select(c => new ConversationDto
                 {
                     ConversationId = c.ConversationId,
-                    Name = c.Name ?? (c.IsGroup ?
-                        string.Join(", ", c.Participants
+                    Name = c.Name,
+                    DisplayName = c.IsGroup ?
+                        (c.Name ?? string.Join(", ", c.Participants
                             .Where(p => p.UserId != userId)
                             .Select(p => p.User.Username)
                             .Take(3)) +
-                        (c.Participants.Count > 4 ? "..." : "") :
+                            (c.Participants.Count > 4 ? "..." : "")) :
                         c.Participants
-                            .FirstOrDefault(p => p.UserId != userId)
-                            .User.Username ?? "Unknown"),
+                            .Where(p => p.UserId != userId)
+                            .Select(p => p.User.Username)
+                            .FirstOrDefault() ?? "Unknown",
                     IsGroup = c.IsGroup,
                     CreatedAt = c.CreatedAt,
                     LastMessage = c.Messages.FirstOrDefault() != null ? c.Messages.First().Content : "",

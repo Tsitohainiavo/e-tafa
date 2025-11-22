@@ -10,7 +10,8 @@
     public class ConversationDto
     {
         public int ConversationId { get; set; }
-        public string Name { get; set; }
+        public string Name { get; set; } // Nom fixe (pour les groupes)
+        public string DisplayName { get; set; } // Nom calculé dynamiquement
         public bool IsGroup { get; set; }
         public DateTime CreatedAt { get; set; }
         public string LastMessage { get; set; }
