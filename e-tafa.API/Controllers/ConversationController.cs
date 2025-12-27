@@ -517,6 +517,61 @@ namespace ChatApp.API.Controllers
             }
         }
 
+        [HttpDelete("conversations/{conversationId}/participants/{userId}")]
+        public async Task<ActionResult> RemoveGroupParticipant(int conversationId, int userId)
+        {
+            var currentUserId = GetUserIdFromToken();
+            if (currentUserId == null)
+            {
+                return Unauthorized("Token invalide ou manquant");
+            }
+
+            try
+            {
+                var conversation = await _context.Conversations
+                    .FirstOrDefaultAsync(c => c.ConversationId == conversationId && c.IsGroup);
+
+                if (conversation == null)
+                {
+                    return NotFound("Conversation de groupe non trouvée");
+                }
+
+                // Vérifier que l'utilisateur courant est bien dans le groupe
+                var isCurrentUserParticipant = await _context.ConversationParticipants
+                    .AnyAsync(cp => cp.ConversationId == conversationId && cp.UserId == currentUserId);
+
+                if (!isCurrentUserParticipant)
+                {
+                    return Forbid();
+                }
+
+                // Trouver le participant à retirer
+                var participantToRemove = await _context.ConversationParticipants
+                    .FirstOrDefaultAsync(cp => cp.ConversationId == conversationId && cp.UserId == userId);
+
+                if (participantToRemove == null)
+                {
+                    return NotFound("Participant non trouvé");
+                }
+
+                // Empêcher de se retirer soi-même (optionnel)
+                if (userId == currentUserId)
+                {
+                    return BadRequest("Vous ne pouvez pas vous retirer vous-même");
+                }
+
+                _context.ConversationParticipants.Remove(participantToRemove);
+                await _context.SaveChangesAsync();
+
+                return Ok("Membre retiré du groupe avec succès");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error removing group participant: {ex.Message}");
+                return StatusCode(500, "Erreur lors du retrait du membre");
+            }
+        }
+
         public class UpdateGroupNameRequest
         {
             public string NewName { get; set; } = string.Empty;

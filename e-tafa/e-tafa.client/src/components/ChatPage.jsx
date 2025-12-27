@@ -7,10 +7,10 @@ import {
     AppBar, Toolbar, IconButton, TextField, CircularProgress,
     List, ListItem, ListItemAvatar, Avatar, Dialog, DialogTitle,
     ListItemText, Badge, Box, Button, DialogActions, Chip,
-    Select, MenuItem, InputAdornment, Paper,
-    useMediaQuery, ThemeProvider, createTheme,
+    Select, MenuItem, InputAdornment, Paper, AvatarGroup, ListItemButton,
+    useMediaQuery, ThemeProvider, createTheme, Menu, MenuItem as MuiMenuItem,
     Typography, Drawer, useTheme, Divider, DialogContent,
-    Switch, FormControlLabel, Menu, Popover,
+    Switch, FormControlLabel, Popover,
     Snackbar, Alert
 } from '@mui/material';
 import {
@@ -19,7 +19,7 @@ import {
     Chat, People, Settings, Edit,
     MoreVert, EmojiEmotions, AttachFile,
     Menu as MenuIcon, Logout, Close, GroupAdd,
-    Archive, Block
+    Archive, Block, PersonRemove
 } from '@mui/icons-material';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
@@ -110,6 +110,9 @@ const ChatPage = () => {
     const [currentUser, setCurrentUser] = useState(null);
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
     const websocketRef = useRef(null);
+    const [groupMembersModalOpen, setGroupMembersModalOpen] = useState(false);
+    const [groupNameModalOpen, setGroupNameModalOpen] = useState(false);
+    const [newGroupName, setNewGroupName] = useState('');
 
     const muiTheme = useTheme();
     const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
@@ -151,6 +154,11 @@ const ChatPage = () => {
 
         fetchAllData();
 
+        // Demander la permission pour les notifications
+        if ('Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission();
+        }
+
         return () => {
             if (websocketRef.current) {
                 websocketRef.current.close();
@@ -172,11 +180,78 @@ const ChatPage = () => {
         }
     };
 
+    // Fonction pour les notifications
+    const showMessageNotification = (message) => {
+        if (!document.hidden && Notification.permission === 'granted') {
+            const notification = new Notification('Nouveau message', {
+                body: `${message.senderUsername}: ${message.content}`,
+                icon: '/favicon.ico',
+                tag: message.conversationId
+            });
+
+            notification.onclick = () => {
+                window.focus();
+                setActiveChat(message.conversationId);
+                notification.close();
+            };
+
+            setTimeout(() => notification.close(), 5000);
+        }
+    };
+
+    // Fonction pour réinitialiser les messages non lus quand on ouvre une conversation
+    const markConversationAsRead = async (conversationId) => {
+        try {
+            // Implémentez votre API pour marquer comme lu
+            // await axiosInstance.post(`/conversation/conversations/${conversationId}/read`);
+
+            // Mettre à jour localement
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.conversationId === conversationId
+                        ? { ...conv, unreadCount: 0 }
+                        : conv
+                )
+            );
+        } catch (error) {
+            console.error('Error marking conversation as read:', error);
+        }
+    };
+
+    // Fonction pour calculer les messages non lus
+    const calculateUnreadCount = (conversation) => {
+        // Pour l'instant, retournons une valeur simulée
+        // Vous devrez implémenter la logique réelle basée sur votre backend
+        return Math.floor(Math.random() * 5);
+    };
+
+    // Fonction pour formatter le dernier message
+    const getLastMessagePreview = (conversation, currentUserId) => {
+        if (!conversation.lastMessage) return 'Aucun message';
+
+        const isCurrentUserSender = conversation.lastMessageSenderId === currentUserId;
+
+        if (isCurrentUserSender) {
+            return `Vous: ${conversation.lastMessage}`;
+        } else if (conversation.isGroup && conversation.lastMessageSenderName) {
+            return `${conversation.lastMessageSenderName}: ${conversation.lastMessage}`;
+        } else {
+            return conversation.lastMessage;
+        }
+    };
+
     // Fetch conversations
     const fetchConversations = async () => {
         try {
             const response = await axiosInstance.get('/conversation/conversations');
-            setConversations(response.data);
+            const conversationsWithMetadata = response.data.map(conv => ({
+                ...conv,
+                unreadCount: calculateUnreadCount(conv),
+                lastMessagePreview: getLastMessagePreview(conv, currentUser?.userId),
+                sortKey: conv.lastMessageTime || conv.createdAt
+            })).sort((a, b) => new Date(b.sortKey) - new Date(a.sortKey));
+
+            setConversations(conversationsWithMetadata);
         } catch (error) {
             console.error('Error fetching conversations:', error);
             if (error.response?.status === 401) {
@@ -227,9 +302,232 @@ const ChatPage = () => {
         navigate('/');
     };
 
-    // Ajouter cet état
-    const [groupNameModalOpen, setGroupNameModalOpen] = useState(false);
-    const [newGroupName, setNewGroupName] = useState('');
+    // Composant Modal pour les membres du groupe
+    const GroupMembersModal = ({ open, onClose, conversationId, currentUser, onContactMember, onRemoveMember }) => {
+        const [members, setMembers] = useState([]);
+        const [loading, setLoading] = useState(false);
+        const [memberMenuAnchor, setMemberMenuAnchor] = useState(null);
+        const [selectedMember, setSelectedMember] = useState(null);
+
+        const fetchGroupMembers = async () => {
+            if (!conversationId) return;
+
+            setLoading(true);
+            try {
+                const response = await axiosInstance.get(`/conversation/conversations/${conversationId}/participants`);
+                const participantIds = response.data;
+
+                // Récupérer tous les utilisateurs d'abord
+                const allUsersResponse = await axiosInstance.get('/auth/users');
+                const allUsers = allUsersResponse.data.users;
+
+                // Mapper les participants avec les utilisateurs existants
+                const membersDetails = participantIds.map(userId => {
+                    const user = allUsers.find(u => u.userId === userId);
+                    return user || { userId, username: 'Utilisateur inconnu', email: '' };
+                });
+
+                setMembers(membersDetails);
+            } catch (error) {
+                console.error('Error fetching group members:', error);
+                setSnackbar({
+                    open: true,
+                    message: 'Erreur lors du chargement des membres',
+                    severity: 'error'
+                });
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        useEffect(() => {
+            if (open) {
+                fetchGroupMembers();
+            }
+        }, [open, conversationId]);
+
+        const handleMemberClick = (event, member) => {
+            setMemberMenuAnchor(event.currentTarget);
+            setSelectedMember(member);
+        };
+
+        const handleMemberMenuClose = () => {
+            setMemberMenuAnchor(null);
+            setSelectedMember(null);
+        };
+
+        const handleContact = () => {
+            if (selectedMember) {
+                onContactMember(selectedMember);
+                handleMemberMenuClose();
+                onClose();
+            }
+        };
+
+        const handleRemove = async () => {
+            if (selectedMember) {
+                await onRemoveMember(selectedMember);
+                handleMemberMenuClose();
+                // Recharger la liste des membres
+                fetchGroupMembers();
+            }
+        };
+
+        const isCurrentUser = (member) => {
+            if (!currentUser || !member) return false;
+            return member.userId === currentUser.userId;
+        };
+
+        return (
+            <>
+                <Dialog
+                    open={open}
+                    onClose={onClose}
+                    maxWidth="sm"
+                    fullWidth
+                    PaperProps={{
+                        sx: {
+                            borderRadius: '12px',
+                            background: 'linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%)',
+                            boxShadow: '0 10px 40px rgba(0,0,0,0.1)',
+                            maxHeight: '80vh'
+                        }
+                    }}
+                >
+                    <DialogTitle sx={{
+                        pb: 1,
+                        background: 'linear-gradient(135deg, #128C7E 0%, #25D366 100%)',
+                        color: 'white',
+                        position: 'relative',
+                        overflow: 'hidden'
+                    }}>
+                        <Typography variant="h6" sx={{ fontWeight: 600, zIndex: 1, position: 'relative' }}>
+                            👥 Membres du groupe ({members.length})
+                        </Typography>
+                        <Box sx={{
+                            position: 'absolute',
+                            top: 0,
+                            right: 0,
+                            width: '100px',
+                            height: '100px',
+                            background: 'rgba(255,255,255,0.1)',
+                            borderRadius: '50%',
+                            transform: 'translate(30px, -30px)'
+                        }} />
+                    </DialogTitle>
+
+                    <DialogContent sx={{ pt: 3, pb: 2 }}>
+                        {loading ? (
+                            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                                <CircularProgress sx={{ color: '#128C7E' }} />
+                            </Box>
+                        ) : (
+                            <List sx={{ pt: 0 }}>
+                                {members.map((member) => (
+                                    <ListItemButton
+                                        key={member.userId}
+                                        onClick={(e) => handleMemberClick(e, member)}
+                                        sx={{
+                                            borderRadius: '8px',
+                                            mb: 1,
+                                            border: '1px solid #f0f0f0',
+                                            '&:hover': {
+                                                backgroundColor: '#f8f9fa',
+                                                borderColor: '#128C7E'
+                                            }
+                                        }}
+                                    >
+                                        <ListItemAvatar>
+                                            <Avatar sx={{
+                                                backgroundColor: isCurrentUser(member) ? '#128C7E' : '#25D366',
+                                                width: 40,
+                                                height: 40
+                                            }}>
+                                                {member.username[0]}
+                                            </Avatar>
+                                        </ListItemAvatar>
+                                        <ListItemText
+                                            primary={
+                                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                    <Typography
+                                                        variant="body1"
+                                                        sx={{
+                                                            fontWeight: 600,
+                                                            color: isCurrentUser(member) ? '#128C7E' : '#333'
+                                                        }}
+                                                    >
+                                                        {member.username}
+                                                    </Typography>
+                                                    {isCurrentUser(member) && (
+                                                        <Chip
+                                                            label="Vous"
+                                                            size="small"
+                                                            color="primary"
+                                                            variant="outlined"
+                                                        />
+                                                    )}
+                                                </Box>
+                                            }
+                                            secondary={
+                                                <Typography variant="body2" color="text.secondary">
+                                                    {member.email}
+                                                </Typography>
+                                            }
+                                        />
+                                        <IconButton size="small">
+                                            <MoreVert />
+                                        </IconButton>
+                                    </ListItemButton>
+                                ))}
+                            </List>
+                        )}
+                    </DialogContent>
+
+                    <DialogActions sx={{ px: 3, pb: 3 }}>
+                        <Button
+                            onClick={onClose}
+                            variant="outlined"
+                            sx={{
+                                borderRadius: '20px',
+                                textTransform: 'none',
+                                px: 3,
+                                borderColor: '#ddd',
+                                color: '#666'
+                            }}
+                        >
+                            Fermer
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+
+                {/* Menu contextuel pour les membres */}
+                <Menu
+                    anchorEl={memberMenuAnchor}
+                    open={Boolean(memberMenuAnchor)}
+                    onClose={handleMemberMenuClose}
+                    PaperProps={{
+                        sx: {
+                            borderRadius: '8px',
+                            boxShadow: '0 4px 20px rgba(0,0,0,0.1)'
+                        }
+                    }}
+                >
+                    <MuiMenuItem onClick={handleContact} disabled={!selectedMember || isCurrentUser(selectedMember)}>
+                        <Send sx={{ fontSize: 18, mr: 1, color: '#128C7E' }} />
+                        Contacter
+                    </MuiMenuItem>
+                    <MuiMenuItem
+                        onClick={handleRemove}
+                        disabled={!selectedMember || isCurrentUser(selectedMember)}
+                        sx={{ color: '#ff4444' }}
+                    >
+                        <PersonRemove sx={{ fontSize: 18, mr: 1 }} />
+                        Supprimer du groupe
+                    </MuiMenuItem>
+                </Menu>
+            </>
+        );
+    };
 
     // Composant Modal pour changement de nom
     const GroupNameModal = ({ open, onClose, currentName, onSave }) => {
@@ -401,21 +699,17 @@ const ChatPage = () => {
         try {
             console.log(`Current User: ${currentUser.userId}, Target User: ${user.userId}`);
 
-            // Inclure le currentUser ET l'autre utilisateur dans les participants
-            // ET dédupliquer la liste au cas où
             const participantIds = [user.userId]
                 .filter((value, index, self) => self.indexOf(value) === index);
 
             console.log('Participant IDs:', participantIds);
 
-            // Pour une conversation individuelle, le nom est le nom de l'autre utilisateur
             const response = await axiosInstance.post('/conversation/conversations', {
-                Name: user.username, // Nom de l'autre utilisateur
+                Name: user.username,
                 IsGroup: false,
-                ParticipantIds: participantIds // Liste dédupliquée
+                ParticipantIds: participantIds
             });
 
-            // Add new conversation to the list if it doesn't exist
             setConversations(prev => {
                 if (!prev.find(c => c.conversationId === response.data.conversationId)) {
                     return [response.data, ...prev];
@@ -423,7 +717,6 @@ const ChatPage = () => {
                 return prev;
             });
 
-            // Set the active chat and switch to chats tab
             setActiveChat(response.data.conversationId);
             setActiveTab('chats');
 
@@ -445,7 +738,7 @@ const ChatPage = () => {
         }
     };
 
-    // Dans le useEffect qui gère activeChat :
+    // WebSocket connection for active chat
     useEffect(() => {
         if (!activeChat) return;
 
@@ -465,36 +758,32 @@ const ChatPage = () => {
 
         fetchMessages();
 
-        // Configuration SignalR améliorée avec reconnexion automatique
         const token = localStorage.getItem('token');
         const connection = new HubConnectionBuilder()
             .withUrl(`http://localhost:5259/chatHub`, {
                 accessTokenFactory: () => token
             })
             .configureLogging(LogLevel.Information)
-            .withAutomaticReconnect([0, 2000, 5000, 10000, 30000]) // Stratégie de reconnexion
+            .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
             .build();
 
-        // Démarrage de la connexion
         const startConnection = async () => {
             try {
                 await connection.start();
                 console.log('✅ SignalR Connected');
                 setIsConnected(true);
 
-                // Rejoindre la conversation
                 await connection.invoke('JoinConversation', activeChat);
                 console.log(`✅ Joined conversation ${activeChat}`);
 
             } catch (err) {
                 console.error('❌ SignalR Connection Error:', err);
                 setIsConnected(false);
-                // Tentative de reconnexion après 5 secondes
                 setTimeout(startConnection, 5000);
             }
         };
 
-        // Configuration des handlers d'événements
+        // Configure event handlers
         connection.on('Connected', (data) => {
             console.log('✅ Hub Connected:', data);
             setIsConnected(true);
@@ -506,26 +795,36 @@ const ChatPage = () => {
 
         connection.on('ReceiveMessage', (message) => {
             console.log('💬 Message received:', message);
+
             setMessages(prev => ({
                 ...prev,
                 [activeChat]: [...(prev[activeChat] || []), message]
             }));
 
-            // Mettre à jour la dernière conversation
+            // CORRECTION : Calcul correct des messages non lus
             setConversations(prev =>
-                prev.map(conv =>
-                    conv.conversationId === message.conversationId
-                        ? {
+                prev.map(conv => {
+                    if (conv.conversationId === message.conversationId) {
+                        const newUnreadCount = conv.conversationId === activeChat ? 0 : (conv.unreadCount || 0) + 1;
+                        return {
                             ...conv,
                             lastMessage: message.content,
-                            lastMessageTime: message.sentAt
-                        }
-                        : conv
-                )
+                            lastMessageSenderId: message.senderId,
+                            lastMessageSenderName: message.senderUsername,
+                            lastMessageTime: message.sentAt,
+                            unreadCount: newUnreadCount
+                        };
+                    }
+                    return conv;
+                })
             );
+
+            // Afficher une notification si la conversation n'est pas active
+            if (message.conversationId !== activeChat && message.senderId !== currentUser?.userId) {
+                showMessageNotification(message);
+            }
         });
 
-        // NOUVEAU : Handler pour les mises à jour de nom de groupe
         connection.on('GroupNameUpdated', (data) => {
             console.log('🔄 Group name updated via WebSocket:', data);
             setConversations(prev =>
@@ -540,7 +839,6 @@ const ChatPage = () => {
                 )
             );
 
-            // Afficher une notification
             setSnackbar({
                 open: true,
                 message: `Nom du groupe mis à jour: "${data.newName}"`,
@@ -565,17 +863,14 @@ const ChatPage = () => {
         connection.onreconnected((connectionId) => {
             console.log('✅ SignalR reconnected:', connectionId);
             setIsConnected(true);
-            // Rejoindre à nouveau la conversation après reconnexion
             connection.invoke('JoinConversation', activeChat);
         });
 
-        // Démarrer la connexion
-        startConnection();
+        markConversationAsRead(activeChat);
 
-        // Stocker la connexion
+        startConnection();
         setConnection(connection);
 
-        // Cleanup
         return () => {
             if (connection) {
                 connection.off('Connected');
@@ -588,7 +883,7 @@ const ChatPage = () => {
         };
     }, [activeChat]);
 
-    // NOUVEAU : useEffect pour la connexion SignalR GLOBALE (sans dépendance activeChat)
+    // Global WebSocket connection
     useEffect(() => {
         const token = localStorage.getItem('token');
         const globalConnection = new HubConnectionBuilder()
@@ -599,12 +894,10 @@ const ChatPage = () => {
             .withAutomaticReconnect()
             .build();
 
-        // Handler pour les nouvelles conversations (groupes)
         globalConnection.on('NewConversation', (newConversation) => {
             console.log('💬 New conversation received:', newConversation);
 
             setConversations(prev => {
-                // Éviter les doublons
                 if (!prev.find(c => c.conversationId === newConversation.conversationId)) {
                     console.log('✅ Adding new conversation to list');
                     return [newConversation, ...prev];
@@ -614,8 +907,6 @@ const ChatPage = () => {
             });
         });
 
-        // Handler pour les mises à jour de nom de groupe
-        // NOUVEAU : Handler pour les mises à jour de nom de groupe
         globalConnection.on('GroupNameUpdated', (data) => {
             console.log('🔄 Group name updated via WebSocket:', data);
             setConversations(prev =>
@@ -630,7 +921,6 @@ const ChatPage = () => {
                 )
             );
 
-            // Afficher une notification
             setSnackbar({
                 open: true,
                 message: `Nom du groupe mis à jour: "${data.newName}"`,
@@ -638,7 +928,6 @@ const ChatPage = () => {
             });
         });
 
-        // Démarrer la connexion globale
         const startGlobalConnection = async () => {
             try {
                 await globalConnection.start();
@@ -651,7 +940,6 @@ const ChatPage = () => {
 
         startGlobalConnection();
 
-        // Cleanup
         return () => {
             if (globalConnection) {
                 globalConnection.off('NewConversation');
@@ -659,7 +947,7 @@ const ChatPage = () => {
                 globalConnection.stop();
             }
         };
-    }, []); // ← Pas de dépendances, s'exécute une seule fois au montage
+    }, []);
 
     // Send message avec SignalR
     const handleSend = async () => {
@@ -685,40 +973,95 @@ const ChatPage = () => {
             });
         }
     };
-    // Test manuel de la connexion
-    const testConnection = () => {
-        const token = localStorage.getItem('token');
-        console.log('Token length:', token?.length);
 
-        const testWs = new WebSocket(`ws://localhost:5259/chatHub?access_token=${encodeURIComponent(token)}`);
-
-        testWs.onopen = () => {
-            console.log('✅ TEST: WebSocket connected');
-            // Tester la connexion de base
-            testWs.send(JSON.stringify({ type: 'test' }));
-        };
-
-        testWs.onmessage = (e) => {
-            console.log('📨 TEST: Received:', e.data);
-            try {
-                const cleanData = e.data.replace(/[^\x20-\x7E]/g, '').trim();
-                if (cleanData) {
-                    const parsed = JSON.parse(cleanData);
-                    console.log('✅ TEST: Parsed:', parsed);
-                }
-            } catch (err) {
-                console.log('❌ TEST: Raw data:', e.data);
-            }
-        };
-
-        testWs.onerror = (e) => console.error('❌ TEST: Error:', e);
-        testWs.onclose = (e) => console.log('🔌 TEST: Closed:', e.code, e.reason);
-
-        return testWs;
+    // Handlers pour les membres du groupe
+    const handleShowGroupMembers = () => {
+        setGroupMembersModalOpen(true);
+        handlePeopleMenuClose();
     };
 
-    // Appelez testConnection() dans la console pour déboguer
-    // Handle menu open/close
+    const handleContactMember = async (member) => {
+        try {
+            await startConversation(member);
+            setSnackbar({
+                open: true,
+                message: `Conversation démarrée avec ${member.username}`,
+                severity: 'success'
+            });
+        } catch (error) {
+            console.error('Error starting conversation with member:', error);
+            setSnackbar({
+                open: true,
+                message: 'Erreur lors du démarrage de la conversation',
+                severity: 'error'
+            });
+        }
+    };
+
+    const handleRemoveMember = async (member) => {
+        try {
+            await axiosInstance.delete(`/conversation/conversations/${activeChat}/participants/${member.userId}`);
+
+            setSnackbar({
+                open: true,
+                message: `${member.username} a été retiré du groupe`,
+                severity: 'success'
+            });
+
+            fetchConversations();
+        } catch (error) {
+            console.error('Error removing member:', error);
+            setSnackbar({
+                open: true,
+                message: 'Erreur lors du retrait du membre',
+                severity: 'error'
+            });
+        }
+    };
+
+    const handleEditGroupName = () => {
+        const currentConv = conversations.find(c => c.conversationId === activeChat);
+        if (currentConv) {
+            setNewGroupName(currentConv.name);
+            setGroupNameModalOpen(true);
+        }
+        handlePeopleMenuClose();
+    };
+
+    const updateGroupName = async (conversationId, newName) => {
+        try {
+            if (!connection || !isConnected) {
+                await axiosInstance.put(`/conversation/conversations/${conversationId}/name`, {
+                    newName: newName
+                });
+            } else {
+                await connection.invoke('UpdateGroupName', conversationId, newName);
+            }
+
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.conversationId === conversationId
+                        ? { ...conv, name: newName, displayName: newName }
+                        : conv
+                )
+            );
+
+            setSnackbar({
+                open: true,
+                message: 'Nom du groupe modifié avec succès',
+                severity: 'success'
+            });
+        } catch (error) {
+            console.error('Error updating group name:', error);
+            setSnackbar({
+                open: true,
+                message: 'Erreur lors de la modification du nom',
+                severity: 'error'
+            });
+        }
+    };
+
+    // Menu handlers
     const handleMenuClick = (event) => {
         setAnchorEl(event.currentTarget);
     };
@@ -727,7 +1070,6 @@ const ChatPage = () => {
         setAnchorEl(null);
     };
 
-    // Handle people menu open/close
     const handlePeopleMenuClick = (event) => {
         setPeopleMenuAnchorEl(event.currentTarget);
     };
@@ -736,7 +1078,6 @@ const ChatPage = () => {
         setPeopleMenuAnchorEl(null);
     };
 
-    // Sort conversations
     const handleSortChange = (option) => {
         setSortOption(option);
         handleMenuClose();
@@ -767,9 +1108,8 @@ const ChatPage = () => {
         user.email.toLowerCase().includes(search.toLowerCase())
     );
 
-    // Create new group - VERSION CORRIGÉE
+    // Create new group
     const handleCreateGroup = async () => {
-        // Vérifier qu'il y a au moins 2 autres utilisateurs (3 membres minimum)
         if (selectedUsers.length < 2) {
             setSnackbar({
                 open: true,
@@ -780,7 +1120,6 @@ const ChatPage = () => {
         }
 
         try {
-            // Inclure le créateur dans la liste des noms
             const allUserNames = [
                 currentUser.username,
                 ...selectedUsers.map(user => user.username.split(' ')[0])
@@ -788,7 +1127,6 @@ const ChatPage = () => {
 
             const groupName = allUserNames.join(', ');
 
-            // Inclure le créateur dans les participants
             const allParticipantIds = [
                 currentUser.userId,
                 ...selectedUsers.map(user => user.userId)
@@ -809,7 +1147,6 @@ const ChatPage = () => {
 
             console.log('✅ Group created successfully:', response.data);
 
-            // Mettre à jour les conversations localement
             setConversations(prev => [response.data, ...prev]);
             setSelectedUsers([]);
             setGroupSearch('');
@@ -843,51 +1180,6 @@ const ChatPage = () => {
         }
     };
 
-    const handleEditGroupName = () => {
-        const currentConv = conversations.find(c => c.conversationId === activeChat);
-        if (currentConv) {
-            setNewGroupName(currentConv.name);
-            setGroupNameModalOpen(true);
-        }
-        handlePeopleMenuClose();
-    };
-
-    const updateGroupName = async (conversationId, newName) => {
-        try {
-            if (!connection || !isConnected) {
-                // Fallback vers l'API REST si WebSocket n'est pas disponible
-                await axiosInstance.put(`/conversation/conversations/${conversationId}/name`, {
-                    newName: newName
-                });
-            } else {
-                // Utiliser WebSocket pour une mise à jour en temps réel
-                await connection.invoke('UpdateGroupName', conversationId, newName);
-            }
-
-            // Mettre à jour localement immédiatement pour un feedback rapide
-            setConversations(prev =>
-                prev.map(conv =>
-                    conv.conversationId === conversationId
-                        ? { ...conv, name: newName, displayName: newName }
-                        : conv
-                )
-            );
-
-            setSnackbar({
-                open: true,
-                message: 'Nom du groupe modifié avec succès',
-                severity: 'success'
-            });
-        } catch (error) {
-            console.error('Error updating group name:', error);
-            setSnackbar({
-                open: true,
-                message: 'Erreur lors de la modification du nom',
-                severity: 'error'
-            });
-        }
-    };
-
     // Toggle user selection for new group
     const toggleUserSelection = (user) => {
         setSelectedUsers(prev =>
@@ -899,7 +1191,7 @@ const ChatPage = () => {
 
     // Filter users for group creation (exclure le currentUser)
     const groupUsers = users.filter(user =>
-        user.userId !== currentUser?.userId && // Exclure le currentUser
+        user.userId !== currentUser?.userId &&
         (user.username.toLowerCase().includes(groupSearch.toLowerCase()) ||
             user.email.toLowerCase().includes(groupSearch.toLowerCase()))
     );
@@ -942,7 +1234,6 @@ const ChatPage = () => {
             const blockedUser = blockedUsers.find(u => u.userId === userId);
             setBlockedUsers(blockedUsers.filter(u => u.userId !== userId));
             if (blockedUser) {
-                // Optionally recreate conversation when unblocking
                 await startConversation(blockedUser);
             }
             setSnackbar({
@@ -1575,25 +1866,43 @@ const ChatPage = () => {
                                         </ListItemAvatar>
                                         <ListItemText
                                             primary={
-                                                <Typography sx={{
-                                                    fontWeight: 500,
-                                                    fontSize: { xs: '0.9rem', sm: '0.95rem' },
-                                                    color: conv.unreadCount > 0 ? '#000000' : '#3B4A54',
-                                                    overflow: 'hidden',
-                                                    textOverflow: 'ellipsis',
-                                                    whiteSpace: 'nowrap'
-                                                }}>
-                                                    {conv.isGroup ? conv.name : conv.displayName}
-                                                </Typography>
+                                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                    <Typography sx={{
+                                                        fontWeight: conv.unreadCount > 0 ? 700 : 500,
+                                                        fontSize: { xs: '0.9rem', sm: '0.95rem' },
+                                                        color: conv.unreadCount > 0 ? '#000000' : '#3B4A54',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap'
+                                                    }}>
+                                                        {conv.isGroup ? conv.name : conv.displayName}
+                                                    </Typography>
+                                                    {conv.unreadCount > 0 && (
+                                                        <Chip
+                                                            label={conv.unreadCount}
+                                                            size="small"
+                                                            sx={{
+                                                                backgroundColor: '#25D366',
+                                                                color: 'white',
+                                                                fontWeight: 'bold',
+                                                                minWidth: '20px',
+                                                                height: '20px',
+                                                                fontSize: '0.7rem'
+                                                            }}
+                                                        />
+                                                    )}
+                                                </Box>
                                             }
                                             secondary={
                                                 <Typography sx={{
                                                     fontSize: { xs: '0.75rem', sm: '0.8rem' },
                                                     overflow: 'hidden',
                                                     textOverflow: 'ellipsis',
-                                                    whiteSpace: 'nowrap'
+                                                    whiteSpace: 'nowrap',
+                                                    fontWeight: conv.unreadCount > 0 ? 600 : 400,
+                                                    color: conv.unreadCount > 0 ? '#000000' : '#667781'
                                                 }}>
-                                                    {conv.lastMessage}
+                                                    {conv.lastMessagePreview || conv.lastMessage}
                                                 </Typography>
                                             }
                                             sx={{ margin: 0, paddingRight: '8px' }}
@@ -1610,15 +1919,6 @@ const ChatPage = () => {
                                             }}>
                                                 {conv.lastMessageTime ? new Date(conv.lastMessageTime).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}
                                             </Typography>
-                                            {conv.unreadCount > 0 && (
-                                                <Badge
-                                                    badgeContent={conv.unreadCount}
-                                                    sx={{
-                                                        marginTop: '4px',
-                                                        '& .MuiBadge-badge': { backgroundColor: '#25D366' }
-                                                    }}
-                                                />
-                                            )}
                                         </Box>
                                     </ListItem>
                                 ))}
@@ -1808,16 +2108,18 @@ const ChatPage = () => {
                                     </Avatar>
                                     <ListItemText
                                         primary={
-                                            <Typography sx={{
-                                                fontWeight: 600,
-                                                fontSize: { xs: '0.9rem', sm: '0.95rem' },
-                                                overflow: 'hidden',
-                                                textOverflow: 'ellipsis',
-                                                whiteSpace: 'nowrap',
-                                                color: 'text.primary'
-                                            }}>
-                                                {conversations.find(c => c.conversationId === activeChat)?.displayName}
-                                            </Typography>
+                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                <Typography sx={{
+                                                    fontWeight: 600,
+                                                    fontSize: { xs: '0.9rem', sm: '0.95rem' },
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis',
+                                                    whiteSpace: 'nowrap',
+                                                    color: 'text.primary'
+                                                }}>
+                                                    {conversations.find(c => c.conversationId === activeChat)?.displayName}
+                                                </Typography>
+                                            </Box>
                                         }
                                         secondary={
                                             <Typography sx={{
@@ -1827,7 +2129,9 @@ const ChatPage = () => {
                                                 whiteSpace: 'nowrap',
                                                 color: 'text.secondary'
                                             }}>
-                                                En ligne
+                                                {conversations.find(c => c.conversationId === activeChat)?.isGroup ?
+                                                    `${conversations.find(c => c.conversationId === activeChat)?.participants?.length || 0} membres` :
+                                                    'En ligne'}
                                             </Typography>
                                         }
                                         sx={{ flex: '1 1 auto', minWidth: 0 }}
@@ -1852,14 +2156,27 @@ const ChatPage = () => {
                                                 vertical: 'top',
                                                 horizontal: 'right',
                                             }}
+                                            PaperProps={{
+                                                sx: {
+                                                    borderRadius: '12px',
+                                                    boxShadow: '0 8px 32px rgba(0,0,0,0.1)',
+                                                    minWidth: 200
+                                                }
+                                            }}
                                         >
                                             <Box sx={{ p: 1 }}>
-                                                {/* Option pour modifier le nom du groupe */}
                                                 {conversations.find(c => c.conversationId === activeChat)?.isGroup && (
-                                                    <MenuItem onClick={handleEditGroupName}>
-                                                        <Edit sx={{ mr: 1, color: '#128C7E' }} />
-                                                        Modifier le nom du groupe
-                                                    </MenuItem>
+                                                    <>
+                                                        <MenuItem onClick={handleEditGroupName}>
+                                                            <Edit sx={{ mr: 1, color: '#128C7E' }} />
+                                                            Modifier le nom du groupe
+                                                        </MenuItem>
+                                                        <MenuItem onClick={handleShowGroupMembers}>
+                                                            <People sx={{ mr: 1, color: '#128C7E' }} />
+                                                            Afficher les membres
+                                                        </MenuItem>
+                                                        <Divider sx={{ my: 1 }} />
+                                                    </>
                                                 )}
                                                 <MenuItem onClick={handleBlockUser}>
                                                     <Block sx={{ mr: 1, color: '#f44336' }} />
@@ -1919,11 +2236,10 @@ const ChatPage = () => {
                                 overflowX: 'hidden'
                             }}>
                                 {(messages[activeChat] || []).map((msg, index, array) => {
-                                    const isCurrentUser = msg.senderId === currentUser.userId;
+                                    const isCurrentUser = msg.senderId === currentUser?.userId;
                                     const currentConversation = conversations.find(c => c.conversationId === activeChat);
                                     const isGroup = currentConversation?.isGroup;
 
-                                    // Vérifier si le message précédent est du même expéditeur
                                     const prevMessage = index > 0 ? array[index - 1] : null;
                                     const isSameSenderAsPrevious = prevMessage && prevMessage.senderId === msg.senderId;
 
@@ -1940,7 +2256,6 @@ const ChatPage = () => {
                                                 alignItems: isCurrentUser ? 'flex-end' : 'flex-start'
                                             }}
                                         >
-                                            {/* Nom de l'expéditeur pour les groupes (uniquement pour les autres utilisateurs et si changement d'expéditeur) */}
                                             {isGroup && !isCurrentUser && !isSameSenderAsPrevious && (
                                                 <Typography
                                                     variant="caption"
@@ -2109,7 +2424,7 @@ const ChatPage = () => {
                                     fontSize: { xs: '0.85rem', sm: '0.9rem', md: '1rem' },
                                     marginLeft: 'auto',
                                     marginRight: 'auto'
-                                    }}>
+                                }}>
                                     Sélectionnez une conversation pour commencer à discuter
                                 </Typography>
                                 <Button
@@ -2164,7 +2479,18 @@ const ChatPage = () => {
                     {snackbar.message}
                 </Alert>
             </Snackbar>
-            {/* Ajouter ceci avec les autres composants à la fin du return */}
+
+            {/* Modal pour les membres du groupe */}
+            <GroupMembersModal
+                open={groupMembersModalOpen}
+                onClose={() => setGroupMembersModalOpen(false)}
+                conversationId={activeChat}
+                currentUser={currentUser}
+                onContactMember={handleContactMember}
+                onRemoveMember={handleRemoveMember}
+            />
+
+            {/* Modal pour le changement de nom */}
             <GroupNameModal
                 open={groupNameModalOpen}
                 onClose={() => setGroupNameModalOpen(false)}
@@ -2176,4 +2502,4 @@ const ChatPage = () => {
 };
 
 export default ChatPage;
-
+ 
