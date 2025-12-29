@@ -166,6 +166,24 @@ namespace e_tafa.API.Migrations
                     b.ToTable("Messages");
                 });
 
+            modelBuilder.Entity("ChatApp.API.Models.MessageRead", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MessageId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId", "MessageId");
+
+                    b.HasIndex("MessageId");
+
+                    b.ToTable("MessageReads");
+                });
+
             modelBuilder.Entity("ChatApp.API.Models.User", b =>
                 {
                     b.Property<int>("UserId")
@@ -282,6 +300,25 @@ namespace e_tafa.API.Migrations
                     b.Navigation("Conversation");
 
                     b.Navigation("Sender");
+                });
+
+            modelBuilder.Entity("ChatApp.API.Models.MessageRead", b =>
+                {
+                    b.HasOne("ChatApp.API.Models.Message", "Message")
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ChatApp.API.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Message");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("ChatApp.API.Models.Conversation", b =>

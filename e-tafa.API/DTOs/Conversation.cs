@@ -17,6 +17,14 @@
         public string LastMessage { get; set; }
         public DateTime? LastMessageTime { get; set; }
         public int UnreadCount { get; set; }
+
+        // Ajout des propriétés manquantes
+        public int? LastMessageSenderId { get; set; }
+        public string LastMessageSenderName { get; set; }
+
+        // Nouvelle propriété pour l'aperçu du dernier message
+        public string LastMessagePreview { get; set; }
+
         public List<UserDto> Participants { get; set; } = new List<UserDto>();
     }
 
@@ -38,5 +46,21 @@
     public class ArchiveRequest
     {
         public int ConversationId { get; set; }
+    }
+
+    // Ajouter ces nouvelles classes pour les nouvelles requêtes
+    public class MarkAsReadRequest
+    {
+        public int LastReadMessageId { get; set; }
+    }
+
+    public class LastReadResponse
+    {
+        public int LastReadMessageId { get; set; }
+    }
+
+    public class UpdateGroupNameRequest
+    {
+        public string NewName { get; set; } = string.Empty;
     }
 }

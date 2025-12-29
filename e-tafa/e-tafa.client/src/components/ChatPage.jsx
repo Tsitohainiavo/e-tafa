@@ -86,6 +86,8 @@ const theme = createTheme({
 
 const ChatPage = () => {
     const navigate = useNavigate();
+
+    // États principaux
     const [activeChat, setActiveChat] = useState(null);
     const [message, setMessage] = useState('');
     const [language, setLanguage] = useState('fr');
@@ -93,34 +95,50 @@ const ChatPage = () => {
     const [activeTab, setActiveTab] = useState('chats');
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
+
+    // Paramètres
     const [soundEnabled, setSoundEnabled] = useState(true);
     const [vibrationEnabled, setVibrationEnabled] = useState(true);
     const [notificationEnabled, setNotificationEnabled] = useState(true);
+
+    // Menus
     const [anchorEl, setAnchorEl] = useState(null);
+    const [peopleMenuAnchorEl, setPeopleMenuAnchorEl] = useState(null);
+
+    // Tri et filtres
     const [sortOption, setSortOption] = useState('all');
+
+    // Gestion des groupes
     const [newGroupOpen, setNewGroupOpen] = useState(false);
     const [groupSearch, setGroupSearch] = useState('');
     const [selectedUsers, setSelectedUsers] = useState([]);
-    const [peopleMenuAnchorEl, setPeopleMenuAnchorEl] = useState(null);
+
+    // États pour les modales de groupe
+    const [groupMembersModalOpen, setGroupMembersModalOpen] = useState(false);
+    const [groupNameModalOpen, setGroupNameModalOpen] = useState(false);
+    const [newGroupName, setNewGroupName] = useState('');
+
+    // Données
     const [blockedUsers, setBlockedUsers] = useState([]);
     const [archivedConversations, setArchivedConversations] = useState([]);
     const [conversations, setConversations] = useState([]);
     const [users, setUsers] = useState([]);
     const [messages, setMessages] = useState({});
     const [currentUser, setCurrentUser] = useState(null);
+    const [unreadCounts, setUnreadCounts] = useState({});
+    const messagesEndRef = useRef(null);
+
+    // SignalR
+    const [connection, setConnection] = useState(null);
+    const [isConnected, setIsConnected] = useState(false);
+
+    // Notifications
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'info' });
-    const websocketRef = useRef(null);
-    const [groupMembersModalOpen, setGroupMembersModalOpen] = useState(false);
-    const [groupNameModalOpen, setGroupNameModalOpen] = useState(false);
-    const [newGroupName, setNewGroupName] = useState('');
 
     const muiTheme = useTheme();
     const isMobile = useMediaQuery(muiTheme.breakpoints.down('sm'));
     const isTablet = useMediaQuery(muiTheme.breakpoints.between('sm', 'md'));
     const isLargeScreen = useMediaQuery(muiTheme.breakpoints.up('md'));
-
-    const [connection, setConnection] = useState(null);
-    const [isConnected, setIsConnected] = useState(false);
 
     const API_BASE_URL = "http://localhost:5259/api";
 
@@ -159,12 +177,418 @@ const ChatPage = () => {
             Notification.requestPermission();
         }
 
+        // Initialiser SignalR global
+        initializeSignalRConnection(user.userId);
+
         return () => {
-            if (websocketRef.current) {
-                websocketRef.current.close();
+            if (connection) {
+                connection.stop();
             }
         };
     }, [navigate]);
+
+    // Initialize SignalR connection
+    const initializeSignalRConnection = async (userId) => {
+        try {
+            const token = localStorage.getItem('token');
+
+            const newConnection = new HubConnectionBuilder()
+                .withUrl(`http://localhost:5259/chatHub`, {
+                    accessTokenFactory: () => token,
+                    skipNegotiation: true,
+                    transport: 1 // WebSocket transport
+                })
+                .configureLogging(LogLevel.Information)
+                .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
+                .build();
+
+            // Cache pour éviter les doublons
+            const processedMessages = new Map();
+            const processedConversationUpdates = new Map();
+
+            // Setup event handlers
+            newConnection.on("Connected", (data) => {
+                console.log("✅ SignalR Connected:", data);
+                setIsConnected(true);
+
+                // Notifier l'utilisateur
+                setSnackbar({
+                    open: true,
+                    message: 'Connecté en temps réel',
+                    severity: 'success'
+                });
+            });
+
+            // CORRECTION : Gestion des messages des autres utilisateurs
+            newConnection.on("ReceiveMessage", (message) => {
+                const messageKey = `msg_${message.messageId}_${message.conversationId}`;
+
+                // Vérifier si ce message n'a pas déjà été traité
+                if (processedMessages.has(messageKey)) {
+                    console.log("⚠️ Ignoring duplicate received message:", message.messageId);
+                    return;
+                }
+
+                processedMessages.set(messageKey, Date.now());
+                console.log("💬 Message received from others:", message);
+
+                // Nettoyer les anciennes entrées (plus vieilles que 30 secondes)
+                const now = Date.now();
+                for (const [key, timestamp] of processedMessages.entries()) {
+                    if (now - timestamp > 30000) {
+                        processedMessages.delete(key);
+                    }
+                }
+
+                // Mettre à jour les messages
+                setMessages(prev => {
+                    const existingMessages = prev[message.conversationId] || [];
+
+                    // Vérifier les doublons par ID
+                    const isDuplicate = existingMessages.some(m =>
+                        m.messageId === message.messageId
+                    );
+
+                    if (isDuplicate) {
+                        console.log("⚠️ Duplicate in existing messages");
+                        return prev;
+                    }
+
+                    return {
+                        ...prev,
+                        [message.conversationId]: [...existingMessages, message]
+                    };
+                });
+
+                // Mettre à jour les conversations uniquement si ce n'est pas notre message
+                if (message.senderId !== userId) {
+                    setConversations(prev =>
+                        prev.map(conv => {
+                            if (conv.conversationId === message.conversationId) {
+                                const isGroup = conv.isGroup;
+                                const lastMessagePreview = isGroup
+                                    ? `${message.senderUsername}: ${message.content}`
+                                    : message.content;
+
+                                // Incrémenter uniquement si ce n'est pas notre message ET si la conversation n'est pas active
+                                const shouldIncrementUnread =
+                                    message.senderId !== userId &&
+                                    message.conversationId !== activeChat;
+
+                                return {
+                                    ...conv,
+                                    lastMessage: message.content,
+                                    lastMessagePreview: lastMessagePreview,
+                                    lastMessageSenderId: message.senderId,
+                                    lastMessageSenderName: message.senderUsername,
+                                    lastMessageTime: message.sentAt,
+                                    unreadCount: shouldIncrementUnread ?
+                                        (conv.unreadCount || 0) + 1 :
+                                        conv.unreadCount
+                                };
+                            }
+                            return conv;
+                        }).sort((a, b) =>
+                            new Date(b.lastMessageTime || b.createdAt) - new Date(a.lastMessageTime || a.createdAt)
+                        )
+                    );
+
+                    // Afficher notification si pas dans la conversation active
+                    if (message.conversationId !== activeChat && message.senderId !== userId) {
+                        showMessageNotification(message);
+                    }
+                }
+            });
+
+            // CORRECTION : Gestion séparée des messages envoyés par soi-même
+            newConnection.on("ReceiveMessageSingle", (data) => {
+                const { message, key } = data;
+                const messageKey = `sent_${message.messageId}_${message.conversationId}`;
+
+                if (processedMessages.has(messageKey)) {
+                    console.log("⚠️ Ignoring duplicate sent message:", message.messageId);
+                    return;
+                }
+
+                processedMessages.set(messageKey, Date.now());
+                console.log("📤 Message sent by me (confirmed):", message);
+
+                // Mettre à jour les messages (optimistic update déjà fait, mais on confirme)
+                setMessages(prev => {
+                    const existingMessages = prev[message.conversationId] || [];
+
+                    // Vérifier si le message existe déjà (optimistic update)
+                    const existingIndex = existingMessages.findIndex(m =>
+                        m.messageId === message.messageId ||
+                        (m.content === message.content && m.senderId === userId)
+                    );
+
+                    if (existingIndex !== -1) {
+                        // Remplacer le message temporaire par le message réel du serveur
+                        const updatedMessages = [...existingMessages];
+                        updatedMessages[existingIndex] = message;
+
+                        return {
+                            ...prev,
+                            [message.conversationId]: updatedMessages
+                        };
+                    }
+
+                    // Sinon, ajouter normalement
+                    return {
+                        ...prev,
+                        [message.conversationId]: [...existingMessages, message]
+                    };
+                });
+
+                // Mettre à jour la conversation pour l'expéditeur
+                setConversations(prev =>
+                    prev.map(conv => {
+                        if (conv.conversationId === message.conversationId) {
+                            return {
+                                ...conv,
+                                lastMessage: message.content,
+                                lastMessagePreview: `Vous: ${message.content}`,
+                                lastMessageSenderId: message.senderId,
+                                lastMessageSenderName: message.senderUsername,
+                                lastMessageTime: message.sentAt,
+                                unreadCount: 0 // Pas de notification pour soi-même
+                            };
+                        }
+                        return conv;
+                    }).sort((a, b) =>
+                        new Date(b.lastMessageTime || b.createdAt) - new Date(a.lastMessageTime || a.createdAt)
+                    )
+                );
+            });
+
+            // CORRECTION : Événement de confirmation d'envoi
+            newConnection.on("MessageSentSuccess", (data) => {
+                console.log("✅ Message confirmed by server:", data);
+                // Optionnel : afficher un snackbar de confirmation
+                setSnackbar({
+                    open: true,
+                    message: 'Message envoyé',
+                    severity: 'success',
+                    autoHideDuration: 2000
+                });
+            });
+
+            newConnection.on("NewConversation", (newConversation) => {
+                console.log("💬 New conversation received:", newConversation);
+
+                setConversations(prev => {
+                    // Éviter les doublons
+                    if (!prev.find(c => c.conversationId === newConversation.conversationId)) {
+                        return [{
+                            ...newConversation,
+                            unreadCount: 0,
+                            lastMessagePreview: 'Aucun message',
+                            sortKey: newConversation.createdAt
+                        }, ...prev].sort((a, b) =>
+                            new Date(b.lastMessageTime || b.createdAt) - new Date(a.lastMessageTime || a.createdAt)
+                        );
+                    }
+                    return prev;
+                });
+            });
+
+            // CORRECTION : Gestion robuste des mises à jour de conversation
+            newConnection.on("UpdateConversation", (updatedConversation) => {
+                const updateKey = `conv_${updatedConversation.conversationId}_${updatedConversation.lastMessageTime}`;
+
+                if (processedConversationUpdates.has(updateKey)) {
+                    console.log("⚠️ Ignoring duplicate conversation update");
+                    return;
+                }
+
+                processedConversationUpdates.set(updateKey, Date.now());
+                console.log("🔄 Conversation updated:", updatedConversation);
+
+                setConversations(prev => {
+                    // Trouver et remplacer la conversation existante
+                    const index = prev.findIndex(c => c.conversationId === updatedConversation.conversationId);
+
+                    if (index !== -1) {
+                        const currentConv = prev[index];
+
+                        // CORRECTION IMPORTANTE : Logique d'incrémentation corrigée
+                        let newUnreadCount = currentConv.unreadCount || 0;
+
+                        // Ne pas incrémenter si :
+                        // 1. C'est notre propre message (sender = current user)
+                        // 2. La conversation est active (on est en train de la regarder)
+                        // 3. Le dernier message sender est nous-mêmes
+                        const isOurOwnMessage =
+                            updatedConversation.lastMessageSenderId === userId ||
+                            updatedConversation.lastMessagePreview?.startsWith('Vous:');
+
+                        const isActiveConversation = updatedConversation.conversationId === activeChat;
+
+                        if (!isOurOwnMessage && !isActiveConversation) {
+                            // Incrémenter seulement si ce n'est pas notre message ET qu'on n'est pas dans la conversation
+                            newUnreadCount = (currentConv.unreadCount || 0) + 1;
+                        } else if (isActiveConversation || isOurOwnMessage) {
+                            // Réinitialiser à 0 si c'est notre message ou si la conversation est active
+                            newUnreadCount = 0;
+                        }
+
+                        // Mettre à jour la conversation existante
+                        const updated = [...prev];
+                        updated[index] = {
+                            ...currentConv,
+                            lastMessage: updatedConversation.lastMessage,
+                            lastMessagePreview: updatedConversation.lastMessagePreview,
+                            lastMessageTime: updatedConversation.lastMessageTime,
+                            lastMessageSenderId: updatedConversation.lastMessageSenderId,
+                            lastMessageSenderName: updatedConversation.lastMessageSenderName,
+                            unreadCount: newUnreadCount
+                        };
+
+                        return updated.sort((a, b) =>
+                            new Date(b.lastMessageTime || b.createdAt) - new Date(a.lastMessageTime || a.createdAt)
+                        );
+                    } else {
+                        // Ajouter comme nouvelle conversation
+                        return [{
+                            ...updatedConversation,
+                            unreadCount: updatedConversation.lastMessageSenderId === userId ? 0 : 1
+                        }, ...prev].sort((a, b) =>
+                            new Date(b.lastMessageTime || b.createdAt) - new Date(a.lastMessageTime || a.createdAt)
+                        );
+                    }
+                });
+            });
+
+            newConnection.on("GroupNameUpdated", (data) => {
+                console.log("🔄 Group name updated:", data);
+                setConversations(prev =>
+                    prev.map(conv =>
+                        conv.conversationId === data.conversationId
+                            ? { ...conv, name: data.newName, displayName: data.newName }
+                            : conv
+                    )
+                );
+
+                setSnackbar({
+                    open: true,
+                    message: `Nom du groupe mis à jour: "${data.newName}"`,
+                    severity: 'success'
+                });
+            });
+
+            newConnection.on("Error", (error) => {
+                console.error("❌ SignalR Error:", error);
+                setSnackbar({
+                    open: true,
+                    message: error.message || 'Erreur SignalR',
+                    severity: 'error'
+                });
+            });
+
+            // CORRECTION : Gestion améliorée de la reconnexion
+            newConnection.onreconnecting((error) => {
+                console.log("🔄 SignalR reconnecting...", error);
+                setIsConnected(false);
+
+                setSnackbar({
+                    open: true,
+                    message: 'Connexion perdue, tentative de reconnexion...',
+                    severity: 'warning',
+                    autoHideDuration: 3000
+                });
+            });
+
+            newConnection.onreconnected((connectionId) => {
+                console.log("✅ SignalR reconnected:", connectionId);
+                setIsConnected(true);
+
+                // Vider les caches à la reconnexion
+                processedMessages.clear();
+                processedConversationUpdates.clear();
+
+                // Rejoindre les conversations actives
+                if (activeChat) {
+                    newConnection.invoke("JoinConversation", activeChat).catch(err =>
+                        console.error("Error rejoining conversation:", err)
+                    );
+                }
+
+                // Rejoindre toutes les conversations
+                conversations.forEach(conv => {
+                    newConnection.invoke("JoinConversation", conv.conversationId).catch(err =>
+                        console.error(`Error rejoining conversation ${conv.conversationId}:`, err)
+                    );
+                });
+
+                setSnackbar({
+                    open: true,
+                    message: 'Reconnecté',
+                    severity: 'success',
+                    autoHideDuration: 2000
+                });
+            });
+
+            newConnection.onclose((error) => {
+                console.log("🔌 SignalR connection closed:", error);
+                setIsConnected(false);
+
+                if (error) {
+                    setSnackbar({
+                        open: true,
+                        message: 'Connexion interrompue',
+                        severity: 'error'
+                    });
+
+                    // Tentative de reconnexion automatique
+                    setTimeout(() => {
+                        if (!isConnected) {
+                            console.log("🔄 Attempting to reconnect...");
+                            initializeSignalRConnection(userId);
+                        }
+                    }, 5000);
+                }
+            });
+
+            // Start connection
+            await newConnection.start();
+            setConnection(newConnection);
+            setIsConnected(true);
+
+            console.log("✅ SignalR connection established");
+
+            // Rejoindre toutes les conversations au démarrage
+            setTimeout(async () => {
+                if (conversations.length > 0) {
+                    console.log(`Joining ${conversations.length} conversations...`);
+
+                    for (const conv of conversations) {
+                        try {
+                            await newConnection.invoke("JoinConversation", conv.conversationId);
+                            console.log(`✅ Joined conversation ${conv.conversationId}`);
+                        } catch (err) {
+                            console.error(`❌ Error joining conversation ${conv.conversationId}:`, err);
+                        }
+                    }
+                }
+            }, 1000);
+
+        } catch (error) {
+            console.error("❌ SignalR connection failed:", error);
+
+            setSnackbar({
+                open: true,
+                message: 'Échec de connexion en temps réel',
+                severity: 'error'
+            });
+
+            // Tentative de reconnexion
+            setTimeout(() => {
+                console.log("🔄 Retrying SignalR connection...");
+                initializeSignalRConnection(userId);
+            }, 5000);
+        }
+    };
 
     // Fetch all data function
     const fetchAllData = async () => {
@@ -182,7 +606,7 @@ const ChatPage = () => {
 
     // Fonction pour les notifications
     const showMessageNotification = (message) => {
-        if (!document.hidden && Notification.permission === 'granted') {
+        if (!document.hidden && Notification.permission === 'granted' && notificationEnabled) {
             const notification = new Notification('Nouveau message', {
                 body: `${message.senderUsername}: ${message.content}`,
                 icon: '/favicon.ico',
@@ -199,59 +623,66 @@ const ChatPage = () => {
         }
     };
 
-    // Fonction pour réinitialiser les messages non lus quand on ouvre une conversation
-    const markConversationAsRead = async (conversationId) => {
-        try {
-            // Implémentez votre API pour marquer comme lu
-            // await axiosInstance.post(`/conversation/conversations/${conversationId}/read`);
-
-            // Mettre à jour localement
-            setConversations(prev =>
-                prev.map(conv =>
-                    conv.conversationId === conversationId
-                        ? { ...conv, unreadCount: 0 }
-                        : conv
-                )
-            );
-        } catch (error) {
-            console.error('Error marking conversation as read:', error);
-        }
-    };
-
-    // Fonction pour calculer les messages non lus
-    const calculateUnreadCount = (conversation) => {
-        // Pour l'instant, retournons une valeur simulée
-        // Vous devrez implémenter la logique réelle basée sur votre backend
-        return Math.floor(Math.random() * 5);
-    };
-
-    // Fonction pour formatter le dernier message
-    const getLastMessagePreview = (conversation, currentUserId) => {
-        if (!conversation.lastMessage) return 'Aucun message';
-
-        const isCurrentUserSender = conversation.lastMessageSenderId === currentUserId;
-
-        if (isCurrentUserSender) {
-            return `Vous: ${conversation.lastMessage}`;
-        } else if (conversation.isGroup && conversation.lastMessageSenderName) {
-            return `${conversation.lastMessageSenderName}: ${conversation.lastMessage}`;
-        } else {
-            return conversation.lastMessage;
-        }
-    };
-
-    // Fetch conversations
+    // Fetch conversations with unread counts
     const fetchConversations = async () => {
         try {
             const response = await axiosInstance.get('/conversation/conversations');
-            const conversationsWithMetadata = response.data.map(conv => ({
-                ...conv,
-                unreadCount: calculateUnreadCount(conv),
-                lastMessagePreview: getLastMessagePreview(conv, currentUser?.userId),
-                sortKey: conv.lastMessageTime || conv.createdAt
-            })).sort((a, b) => new Date(b.sortKey) - new Date(a.sortKey));
+            console.log('Conversations response:', response.data);
 
-            setConversations(conversationsWithMetadata);
+            // Calculer les messages non lus pour chaque conversation
+            const conversationsWithUnread = await Promise.all(
+                response.data.map(async conv => {
+                    // Récupérer le dernier message lu
+                    const lastReadResponse = await axiosInstance.get(
+                        `/conversation/conversations/${conv.conversationId}/lastread`
+                    ).catch(() => ({ data: { lastReadMessageId: 0 } }));
+
+                    const lastReadMessageId = lastReadResponse.data.lastReadMessageId || 0;
+
+                    // Récupérer tous les messages pour calculer les non lus
+                    const messagesResponse = await axiosInstance.get(
+                        `/conversation/conversations/${conv.conversationId}/messages`
+                    ).catch(() => ({ data: [] }));
+
+                    const allMessages = messagesResponse.data || [];
+                    const unreadMessages = allMessages.filter(msg =>
+                        msg.messageId > lastReadMessageId &&
+                        msg.senderId !== currentUser?.userId
+                    );
+
+                    const unreadCount = unreadMessages.length;
+
+                    // Déterminer le dernier aperçu de message
+                    const lastMessage = allMessages[allMessages.length - 1];
+                    let lastMessagePreview = 'Aucun message';
+
+                    if (lastMessage) {
+                        const isCurrentUserSender = lastMessage.senderId === currentUser?.userId;
+                        if (isCurrentUserSender) {
+                            lastMessagePreview = `Vous: ${lastMessage.content}`;
+                        } else if (conv.isGroup) {
+                            lastMessagePreview = `${lastMessage.senderUsername}: ${lastMessage.content}`;
+                        } else {
+                            lastMessagePreview = lastMessage.content;
+                        }
+                    }
+
+                    return {
+                        ...conv,
+                        unreadCount,
+                        lastMessagePreview,
+                        sortKey: conv.lastMessageTime || conv.createdAt
+                    };
+                })
+            );
+
+            // Trier par date (le plus récent en premier)
+            const sortedConversations = conversationsWithUnread.sort(
+                (a, b) => new Date(b.sortKey) - new Date(a.sortKey)
+            );
+
+            setConversations(sortedConversations);
+
         } catch (error) {
             console.error('Error fetching conversations:', error);
             if (error.response?.status === 401) {
@@ -264,7 +695,7 @@ const ChatPage = () => {
     const fetchUsers = async () => {
         try {
             const response = await axiosInstance.get('/auth/users');
-            setUsers(response.data.users);
+            setUsers(response.data.users || []);
         } catch (error) {
             console.error('Error fetching users:', error);
         }
@@ -274,7 +705,7 @@ const ChatPage = () => {
     const fetchBlockedUsers = async () => {
         try {
             const response = await axiosInstance.get('/conversation/conversations/blocked');
-            setBlockedUsers(response.data);
+            setBlockedUsers(response.data || []);
         } catch (error) {
             console.error('Error fetching blocked users:', error);
         }
@@ -284,7 +715,7 @@ const ChatPage = () => {
     const fetchArchivedConversations = async () => {
         try {
             const response = await axiosInstance.get('/conversation/conversations/archived');
-            setArchivedConversations(response.data);
+            setArchivedConversations(response.data || []);
         } catch (error) {
             console.error('Error fetching archived conversations:', error);
         }
@@ -300,6 +731,76 @@ const ChatPage = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         navigate('/');
+    };
+
+    // Join conversation when active chat changes
+    useEffect(() => {
+        if (activeChat && connection && isConnected) {
+            joinConversation(activeChat);
+            markConversationAsRead(activeChat);
+        }
+    }, [activeChat, connection, isConnected]);
+
+    const joinConversation = async (conversationId) => {
+        try {
+            if (connection && isConnected) {
+                await connection.invoke("JoinConversation", conversationId);
+                console.log(`✅ Joined conversation ${conversationId}`);
+            }
+        } catch (error) {
+            console.error("❌ Error joining conversation:", error);
+        }
+    };
+
+    // Mark conversation as read
+    const markConversationAsRead = async (conversationId) => {
+        try {
+            // Mettre à jour le compteur de non lus localement
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.conversationId === conversationId
+                        ? { ...conv, unreadCount: 0 }
+                        : conv
+                )
+            );
+
+            // Enregistrer le dernier message lu sur le serveur
+            const messagesInConversation = messages[conversationId] || [];
+            if (messagesInConversation.length > 0) {
+                const lastMessageId = Math.max(...messagesInConversation.map(m => m.messageId));
+                await axiosInstance.post(`/conversation/conversations/${conversationId}/markasread`, {
+                    lastReadMessageId: lastMessageId
+                }).catch(err => console.error('Error marking as read:', err));
+            }
+        } catch (error) {
+            console.error('Error marking conversation as read:', error);
+        }
+    };
+
+    // Fetch messages for active chat
+    useEffect(() => {
+        if (activeChat) {
+            fetchMessages(activeChat);
+        }
+    }, [activeChat]);
+
+    const fetchMessages = async (conversationId) => {
+        try {
+            const response = await axiosInstance.get(`/conversation/conversations/${conversationId}/messages`);
+            setMessages(prev => ({ ...prev, [conversationId]: response.data }));
+
+            // Faire défiler vers le bas après chargement
+            setTimeout(() => {
+                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, 100);
+        } catch (error) {
+            console.error('Error fetching messages:', error);
+            setSnackbar({
+                open: true,
+                message: 'Erreur lors du chargement des messages.',
+                severity: 'error'
+            });
+        }
     };
 
     // Composant Modal pour les membres du groupe
@@ -319,7 +820,7 @@ const ChatPage = () => {
 
                 // Récupérer tous les utilisateurs d'abord
                 const allUsersResponse = await axiosInstance.get('/auth/users');
-                const allUsers = allUsersResponse.data.users;
+                const allUsers = allUsersResponse.data.users || [];
 
                 // Mapper les participants avec les utilisateurs existants
                 const membersDetails = participantIds.map(userId => {
@@ -368,7 +869,6 @@ const ChatPage = () => {
             if (selectedMember) {
                 await onRemoveMember(selectedMember);
                 handleMemberMenuClose();
-                // Recharger la liste des membres
                 fetchGroupMembers();
             }
         };
@@ -500,7 +1000,6 @@ const ChatPage = () => {
                     </DialogActions>
                 </Dialog>
 
-                {/* Menu contextuel pour les membres */}
                 <Menu
                     anchorEl={memberMenuAnchor}
                     open={Boolean(memberMenuAnchor)}
@@ -710,14 +1209,20 @@ const ChatPage = () => {
                 ParticipantIds: participantIds
             });
 
+            const newConversation = response.data;
+
+            // Ajouter la conversation avec les données initiales
             setConversations(prev => {
-                if (!prev.find(c => c.conversationId === response.data.conversationId)) {
-                    return [response.data, ...prev];
-                }
-                return prev;
+                const updated = prev.filter(c => c.conversationId !== newConversation.conversationId);
+                return [{
+                    ...newConversation,
+                    unreadCount: 0,
+                    lastMessagePreview: 'Aucun message',
+                    sortKey: newConversation.createdAt
+                }, ...updated];
             });
 
-            setActiveChat(response.data.conversationId);
+            setActiveChat(newConversation.conversationId);
             setActiveTab('chats');
 
             setSnackbar({
@@ -738,221 +1243,10 @@ const ChatPage = () => {
         }
     };
 
-    // WebSocket connection for active chat
-    useEffect(() => {
-        if (!activeChat) return;
-
-        const fetchMessages = async () => {
-            try {
-                const response = await axiosInstance.get(`/conversation/conversations/${activeChat}/messages`);
-                setMessages(prev => ({ ...prev, [activeChat]: response.data }));
-            } catch (error) {
-                console.error('Error fetching messages:', error);
-                setSnackbar({
-                    open: true,
-                    message: 'Erreur lors du chargement des messages.',
-                    severity: 'error'
-                });
-            }
-        };
-
-        fetchMessages();
-
-        const token = localStorage.getItem('token');
-        const connection = new HubConnectionBuilder()
-            .withUrl(`http://localhost:5259/chatHub`, {
-                accessTokenFactory: () => token
-            })
-            .configureLogging(LogLevel.Information)
-            .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
-            .build();
-
-        const startConnection = async () => {
-            try {
-                await connection.start();
-                console.log('✅ SignalR Connected');
-                setIsConnected(true);
-
-                await connection.invoke('JoinConversation', activeChat);
-                console.log(`✅ Joined conversation ${activeChat}`);
-
-            } catch (err) {
-                console.error('❌ SignalR Connection Error:', err);
-                setIsConnected(false);
-                setTimeout(startConnection, 5000);
-            }
-        };
-
-        // Configure event handlers
-        connection.on('Connected', (data) => {
-            console.log('✅ Hub Connected:', data);
-            setIsConnected(true);
-        });
-
-        connection.on('JoinedConversation', (data) => {
-            console.log('✅ Joined conversation:', data);
-        });
-
-        connection.on('ReceiveMessage', (message) => {
-            console.log('💬 Message received:', message);
-
-            setMessages(prev => ({
-                ...prev,
-                [activeChat]: [...(prev[activeChat] || []), message]
-            }));
-
-            // CORRECTION : Calcul correct des messages non lus
-            setConversations(prev =>
-                prev.map(conv => {
-                    if (conv.conversationId === message.conversationId) {
-                        const newUnreadCount = conv.conversationId === activeChat ? 0 : (conv.unreadCount || 0) + 1;
-                        return {
-                            ...conv,
-                            lastMessage: message.content,
-                            lastMessageSenderId: message.senderId,
-                            lastMessageSenderName: message.senderUsername,
-                            lastMessageTime: message.sentAt,
-                            unreadCount: newUnreadCount
-                        };
-                    }
-                    return conv;
-                })
-            );
-
-            // Afficher une notification si la conversation n'est pas active
-            if (message.conversationId !== activeChat && message.senderId !== currentUser?.userId) {
-                showMessageNotification(message);
-            }
-        });
-
-        connection.on('GroupNameUpdated', (data) => {
-            console.log('🔄 Group name updated via WebSocket:', data);
-            setConversations(prev =>
-                prev.map(conv =>
-                    conv.conversationId === data.conversationId
-                        ? {
-                            ...conv,
-                            name: data.newName,
-                            displayName: data.newName
-                        }
-                        : conv
-                )
-            );
-
-            setSnackbar({
-                open: true,
-                message: `Nom du groupe mis à jour: "${data.newName}"`,
-                severity: 'success'
-            });
-        });
-
-        connection.on('Error', (error) => {
-            console.error('❌ Hub Error:', error);
-            setSnackbar({
-                open: true,
-                message: error.message || 'Erreur SignalR',
-                severity: 'error'
-            });
-        });
-
-        connection.onreconnecting((error) => {
-            console.log('🔄 SignalR reconnecting...', error);
-            setIsConnected(false);
-        });
-
-        connection.onreconnected((connectionId) => {
-            console.log('✅ SignalR reconnected:', connectionId);
-            setIsConnected(true);
-            connection.invoke('JoinConversation', activeChat);
-        });
-
-        markConversationAsRead(activeChat);
-
-        startConnection();
-        setConnection(connection);
-
-        return () => {
-            if (connection) {
-                connection.off('Connected');
-                connection.off('JoinedConversation');
-                connection.off('ReceiveMessage');
-                connection.off('GroupNameUpdated');
-                connection.off('Error');
-                connection.stop();
-            }
-        };
-    }, [activeChat]);
-
-    // Global WebSocket connection
-    useEffect(() => {
-        const token = localStorage.getItem('token');
-        const globalConnection = new HubConnectionBuilder()
-            .withUrl(`http://localhost:5259/chatHub`, {
-                accessTokenFactory: () => token
-            })
-            .configureLogging(LogLevel.Information)
-            .withAutomaticReconnect()
-            .build();
-
-        globalConnection.on('NewConversation', (newConversation) => {
-            console.log('💬 New conversation received:', newConversation);
-
-            setConversations(prev => {
-                if (!prev.find(c => c.conversationId === newConversation.conversationId)) {
-                    console.log('✅ Adding new conversation to list');
-                    return [newConversation, ...prev];
-                }
-                console.log('ℹ️ Conversation already exists, skipping');
-                return prev;
-            });
-        });
-
-        globalConnection.on('GroupNameUpdated', (data) => {
-            console.log('🔄 Group name updated via WebSocket:', data);
-            setConversations(prev =>
-                prev.map(conv =>
-                    conv.conversationId === data.conversationId
-                        ? {
-                            ...conv,
-                            name: data.newName,
-                            displayName: data.newName
-                        }
-                        : conv
-                )
-            );
-
-            setSnackbar({
-                open: true,
-                message: `Nom du groupe mis à jour: "${data.newName}"`,
-                severity: 'success'
-            });
-        });
-
-        const startGlobalConnection = async () => {
-            try {
-                await globalConnection.start();
-                console.log('✅ Global SignalR connection established');
-            } catch (err) {
-                console.error('❌ Global SignalR connection failed:', err);
-                setTimeout(startGlobalConnection, 5000);
-            }
-        };
-
-        startGlobalConnection();
-
-        return () => {
-            if (globalConnection) {
-                globalConnection.off('NewConversation');
-                globalConnection.off('GroupNameUpdated');
-                globalConnection.stop();
-            }
-        };
-    }, []);
-
     // Send message avec SignalR
     const handleSend = async () => {
-        if (message.trim() === '' || !connection || !isConnected) {
-            console.log('Cannot send message - no connection');
+        if (message.trim() === '' || !connection || !isConnected || !activeChat) {
+            console.log('Cannot send message - no connection or active chat');
             return;
         }
 
@@ -964,6 +1258,11 @@ const ChatPage = () => {
 
             await connection.invoke('SendMessage', activeChat, message.trim());
             setMessage('');
+
+            // Faire défiler vers le bas après envoi
+            setTimeout(() => {
+                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, 100);
         } catch (error) {
             console.error('❌ Error sending message:', error);
             setSnackbar({
@@ -1100,7 +1399,8 @@ const ChatPage = () => {
     // Search functionality
     const filteredConversations = getFilteredConversations().filter(conv =>
         conv.displayName.toLowerCase().includes(search.toLowerCase()) ||
-        (conv.lastMessage && conv.lastMessage.toLowerCase().includes(search.toLowerCase()))
+        (conv.lastMessage && conv.lastMessage.toLowerCase().includes(search.toLowerCase())) ||
+        (conv.lastMessagePreview && conv.lastMessagePreview.toLowerCase().includes(search.toLowerCase()))
     );
 
     const filteredUsers = users.filter(user =>
@@ -1147,11 +1447,20 @@ const ChatPage = () => {
 
             console.log('✅ Group created successfully:', response.data);
 
-            setConversations(prev => [response.data, ...prev]);
+            const newConversation = response.data;
+
+            // Ajouter la nouvelle conversation avec données initiales
+            setConversations(prev => [{
+                ...newConversation,
+                unreadCount: 0,
+                lastMessagePreview: 'Aucun message',
+                sortKey: newConversation.createdAt
+            }, ...prev]);
+
             setSelectedUsers([]);
             setGroupSearch('');
             setNewGroupOpen(false);
-            setActiveChat(response.data.conversationId);
+            setActiveChat(newConversation.conversationId);
             setActiveTab('chats');
 
             setSnackbar({
@@ -1327,8 +1636,8 @@ const ChatPage = () => {
     const handleLogout = () => {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-        if (websocketRef.current) {
-            websocketRef.current.close();
+        if (connection) {
+            connection.stop();
         }
         navigate('/');
         setSnackbar({
@@ -1342,6 +1651,13 @@ const ChatPage = () => {
     const handleCloseSnackbar = () => {
         setSnackbar({ ...snackbar, open: false });
     };
+
+    // Scroll to bottom when messages change
+    useEffect(() => {
+        if (messagesEndRef.current && activeChat) {
+            messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+        }
+    }, [messages[activeChat], activeChat]);
 
     // Empty state component for conversations
     const EmptyConversationsState = () => (
@@ -1419,66 +1735,70 @@ const ChatPage = () => {
     );
 
     // Sidebar icons component
-    const SidebarIcons = () => (
-        <Box sx={{
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            paddingTop: '16px',
-            height: '100%'
-        }}>
-            <Box>
-                {[
-                    { tab: 'chats', icon: Chat, badge: conversations.filter(c => c.unreadCount > 0).length },
-                    { tab: 'contacts', icon: People },
-                    { tab: 'archive', icon: Archive }
-                ].map(({ tab, icon: Icon, badge }) => (
+    const SidebarIcons = () => {
+        const totalUnread = conversations.reduce((sum, conv) => sum + (conv.unreadCount || 0), 0);
+
+        return (
+            <Box sx={{
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingTop: '16px',
+                height: '100%'
+            }}>
+                <Box>
+                    {[
+                        { tab: 'chats', icon: Chat, badge: totalUnread },
+                        { tab: 'contacts', icon: People },
+                        { tab: 'archive', icon: Archive }
+                    ].map(({ tab, icon: Icon, badge }) => (
+                        <IconButton
+                            key={tab}
+                            sx={{
+                                marginBottom: '24px',
+                                backgroundColor: activeTab === tab ? '#E0F0E7' : 'transparent',
+                                borderRadius: '50%',
+                                '&:hover': {
+                                    backgroundColor: activeTab === tab ? '#E0F0E7' : '#E5E5E5'
+                                }
+                            }}
+                            onClick={() => {
+                                setActiveTab(tab);
+                                setDrawerOpen(false);
+                            }}
+                        >
+                            {badge && badge > 0 ? (
+                                <Badge badgeContent={badge} color="primary" max={99}>
+                                    <Icon sx={{ color: activeTab === tab ? '#128C7E' : '#54656F', fontSize: 26 }} />
+                                </Badge>
+                            ) : (
+                                <Icon sx={{ color: activeTab === tab ? '#128C7E' : '#54656F', fontSize: 26 }} />
+                            )}
+                        </IconButton>
+                    ))}
+                </Box>
+
+                <Box sx={{ marginBottom: '16px' }}>
                     <IconButton
-                        key={tab}
                         sx={{
-                            marginBottom: '24px',
-                            backgroundColor: activeTab === tab ? '#E0F0E7' : 'transparent',
+                            backgroundColor: activeTab === 'settings' ? '#E0F0E7' : 'transparent',
                             borderRadius: '50%',
                             '&:hover': {
-                                backgroundColor: activeTab === tab ? '#E0F0E7' : '#E5E5E5'
+                                backgroundColor: activeTab === 'settings' ? '#E0F0E7' : '#E5E5E5'
                             }
                         }}
                         onClick={() => {
-                            setActiveTab(tab);
+                            setActiveTab('settings');
                             setDrawerOpen(false);
                         }}
                     >
-                        {badge ? (
-                            <Badge badgeContent={badge} color="primary">
-                                <Icon sx={{ color: activeTab === tab ? '#128C7E' : '#54656F', fontSize: 26 }} />
-                            </Badge>
-                        ) : (
-                            <Icon sx={{ color: activeTab === tab ? '#128C7E' : '#54656F', fontSize: 26 }} />
-                        )}
+                        <Settings sx={{ color: activeTab === 'settings' ? '#128C7E' : '#54656F', fontSize: 26 }} />
                     </IconButton>
-                ))}
+                </Box>
             </Box>
-
-            <Box sx={{ marginBottom: '16px' }}>
-                <IconButton
-                    sx={{
-                        backgroundColor: activeTab === 'settings' ? '#E0F0E7' : 'transparent',
-                        borderRadius: '50%',
-                        '&:hover': {
-                            backgroundColor: activeTab === 'settings' ? '#E0F0E7' : '#E5E5E5'
-                        }
-                    }}
-                    onClick={() => {
-                        setActiveTab('settings');
-                        setDrawerOpen(false);
-                    }}
-                >
-                    <Settings sx={{ color: activeTab === 'settings' ? '#128C7E' : '#54656F', fontSize: 26 }} />
-                </IconButton>
-            </Box>
-        </Box>
-    );
+        );
+    };
 
     // Settings Panel Component
     const SettingsPanel = ({ onClose }) => (
@@ -1797,7 +2117,7 @@ const ChatPage = () => {
                                                     textOverflow: 'ellipsis',
                                                     whiteSpace: 'nowrap'
                                                 }}>
-                                                    {conv.lastMessage}
+                                                    {conv.lastMessagePreview || conv.lastMessage}
                                                 </Typography>
                                             }
                                             sx={{ margin: 0, paddingRight: '8px' }}
@@ -1834,7 +2154,10 @@ const ChatPage = () => {
                                         button
                                         key={conv.conversationId}
                                         selected={activeChat === conv.conversationId}
-                                        onClick={() => setActiveChat(conv.conversationId)}
+                                        onClick={() => {
+                                            setActiveChat(conv.conversationId);
+                                            markConversationAsRead(conv.conversationId);
+                                        }}
                                         sx={{
                                             paddingTop: '8px',
                                             paddingBottom: '8px',
@@ -2313,6 +2636,7 @@ const ChatPage = () => {
                                         </Box>
                                     );
                                 })}
+                                <div ref={messagesEndRef} />
                             </Box>
 
                             {/* Message Input */}
@@ -2357,13 +2681,18 @@ const ChatPage = () => {
                                                 paddingRight: '8px'
                                             }
                                         }}
-                                        onKeyPress={(e) => e.key === 'Enter' && !e.shiftKey && handleSend()}
+                                        onKeyPress={(e) => {
+                                            if (e.key === 'Enter' && !e.shiftKey) {
+                                                e.preventDefault();
+                                                handleSend();
+                                            }
+                                        }}
                                         sx={{ flex: '1 1 auto' }}
                                     />
                                     <IconButton
                                         color="primary"
                                         onClick={handleSend}
-                                        disabled={!message.trim()}
+                                        disabled={!message.trim() || !connection || !isConnected}
                                         sx={{
                                             backgroundColor: 'primary.main',
                                             color: 'white',
@@ -2502,4 +2831,4 @@ const ChatPage = () => {
 };
 
 export default ChatPage;
- 
+

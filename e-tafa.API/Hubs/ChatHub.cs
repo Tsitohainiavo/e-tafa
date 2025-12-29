@@ -28,74 +28,68 @@ namespace ChatApp.API.Hubs
                 if (httpContext == null)
                 {
                     Console.WriteLine("❌ HTTP Context is null");
-                    await Clients.Caller.SendAsync("Error", new { message = "HTTP context unavailable" });
                     return;
                 }
 
-                // Récupérer le token depuis les query parameters
+                // Récupérer le token
                 var token = httpContext.Request.Query["access_token"].ToString();
-                Console.WriteLine($"🔑 Token from query: length={token.Length}, isEmpty={string.IsNullOrEmpty(token)}");
 
-                // Si pas dans query, essayer depuis les headers
                 if (string.IsNullOrEmpty(token))
                 {
                     var authHeader = httpContext.Request.Headers["Authorization"].ToString();
                     if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer "))
                     {
                         token = authHeader.Substring("Bearer ".Length).Trim();
-                        Console.WriteLine($"🔑 Token from header: length={token.Length}");
                     }
                 }
 
                 if (string.IsNullOrEmpty(token))
                 {
-                    Console.WriteLine("❌ No token found in query or header");
-                    await Clients.Caller.SendAsync("Error", new { message = "Token missing" });
+                    Console.WriteLine("❌ No token found");
                     return;
                 }
 
                 // Valider le token
-                Console.WriteLine("🔍 Validating token...");
                 var userId = _tokenService.ValidateToken(token);
-
                 if (userId == null)
                 {
-                    Console.WriteLine("❌ Token validation failed");
-                    await Clients.Caller.SendAsync("Error", new { message = "Invalid token" });
-                    return;
-                }
-
-                Console.WriteLine($"✅ Token valid for user: {userId}");
-
-                // Vérifier l'utilisateur
-                var user = await _context.Users.FindAsync(userId);
-                if (user == null)
-                {
-                    Console.WriteLine($"❌ User {userId} not found in database");
-                    await Clients.Caller.SendAsync("Error", new { message = "User not found" });
+                    Console.WriteLine("❌ Invalid token");
                     return;
                 }
 
                 // Stocker dans le contexte
                 Context.Items["UserId"] = userId;
-                Context.Items["User"] = user;
 
-                Console.WriteLine($"✅ User {userId} ({user.Username}) authenticated successfully");
+                // CORRECTION IMPORTANTE : Ajouter l'utilisateur à tous ses groupes de conversation
+                var userConversations = await _context.ConversationParticipants
+                    .Where(cp => cp.UserId == userId)
+                    .Select(cp => cp.ConversationId)
+                    .ToListAsync();
 
+                Console.WriteLine($"👤 User {userId} is in {userConversations.Count} conversations");
+
+                foreach (var convId in userConversations)
+                {
+                    await Groups.AddToGroupAsync(Context.ConnectionId, convId.ToString());
+                    Console.WriteLine($"✅ User {userId} added to conversation group {convId}");
+                }
+
+                // Notifier l'utilisateur de la connexion réussie
                 await Clients.Caller.SendAsync("Connected", new
                 {
-                    message = "Connected to SignalR hub",
                     userId = userId,
-                    username = user.Username
+                    connectionId = Context.ConnectionId,
+                    conversationsCount = userConversations.Count
                 });
 
                 await base.OnConnectedAsync();
+
+                Console.WriteLine($"✅ User {userId} connected successfully");
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"💥 SignalR Connection Error: {ex.Message}");
-                Console.WriteLine($"Stack trace: {ex.StackTrace}");
-                await Clients.Caller.SendAsync("Error", new { message = $"Connection error: {ex.Message}" });
+                Console.WriteLine($"💥 Connection Error: {ex.Message}");
+                Console.WriteLine($"Stack Trace: {ex.StackTrace}");
             }
         }
 
@@ -107,13 +101,12 @@ namespace ChatApp.API.Hubs
 
                 if (!Context.Items.TryGetValue("UserId", out var userIdObj) || userIdObj == null)
                 {
-                    Console.WriteLine("❌ User not authenticated in JoinConversation");
-                    await Clients.Caller.SendAsync("Error", new { message = "User not authenticated" });
+                    Console.WriteLine("❌ User not authenticated");
                     return;
                 }
 
                 var userId = (int)userIdObj;
-                Console.WriteLine($"👤 User {userId} attempting to join conversation {conversationId}");
+                Console.WriteLine($"👤 User {userId} joining conversation {conversationId}");
 
                 // Vérifier la participation
                 var isParticipant = await _context.ConversationParticipants
@@ -121,25 +114,17 @@ namespace ChatApp.API.Hubs
 
                 if (!isParticipant)
                 {
-                    Console.WriteLine($"❌ User {userId} is not a participant of conversation {conversationId}");
-                    await Clients.Caller.SendAsync("Error", new { message = "Not a participant of this conversation" });
+                    Console.WriteLine($"❌ User {userId} is not a participant");
                     return;
                 }
 
-                // Rejoindre le groupe SignalR
+                // Rejoindre le groupe
                 await Groups.AddToGroupAsync(Context.ConnectionId, conversationId.ToString());
                 Console.WriteLine($"✅ User {userId} joined conversation {conversationId}");
-
-                await Clients.Caller.SendAsync("JoinedConversation", new
-                {
-                    message = $"Joined conversation {conversationId}",
-                    conversationId = conversationId
-                });
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"❌ JoinConversation Error: {ex.Message}");
-                await Clients.Caller.SendAsync("Error", new { message = "Error joining conversation" });
             }
         }
 
@@ -151,8 +136,8 @@ namespace ChatApp.API.Hubs
 
                 if (!Context.Items.TryGetValue("UserId", out var userIdObj) || userIdObj == null)
                 {
-                    Console.WriteLine("❌ User not authenticated in SendMessage");
-                    await Clients.Caller.SendAsync("Error", new { message = "User not authenticated" });
+                    Console.WriteLine("❌ User not authenticated");
+                    await Clients.Caller.SendAsync("Error", new { message = "Utilisateur non authentifié" });
                     return;
                 }
 
@@ -165,8 +150,8 @@ namespace ChatApp.API.Hubs
 
                 if (!isParticipant)
                 {
-                    Console.WriteLine($"❌ User {userId} is not a participant of conversation {conversationId}");
-                    await Clients.Caller.SendAsync("Error", new { message = "Not a participant of this conversation" });
+                    Console.WriteLine($"❌ User {userId} is not a participant");
+                    await Clients.Caller.SendAsync("Error", new { message = "Vous n'êtes pas participant de cette conversation" });
                     return;
                 }
 
@@ -187,6 +172,20 @@ namespace ChatApp.API.Hubs
                     .Reference(m => m.Sender)
                     .LoadAsync();
 
+                // Récupérer la conversation complète
+                var conversation = await _context.Conversations
+                    .Include(c => c.Participants)
+                        .ThenInclude(p => p.User)
+                    .FirstOrDefaultAsync(c => c.ConversationId == conversationId);
+
+                if (conversation == null)
+                {
+                    Console.WriteLine($"❌ Conversation {conversationId} not found");
+                    await Clients.Caller.SendAsync("Error", new { message = "Conversation non trouvée" });
+                    return;
+                }
+
+                // Créer le DTO de message
                 var messageDto = new MessageDto
                 {
                     MessageId = message.MessageId,
@@ -197,14 +196,106 @@ namespace ChatApp.API.Hubs
                     SenderUsername = message.Sender.Username
                 };
 
-                // Envoyer au groupe SignalR
-                await Clients.Group(conversationId.ToString()).SendAsync("ReceiveMessage", messageDto);
-                Console.WriteLine($"✅ Message sent to conversation {conversationId} by user {userId}");
+                Console.WriteLine($"📨 Message created: ID={messageDto.MessageId}, Sender={messageDto.SenderUsername}");
+
+                // CORRECTION : Éviter les doublons en utilisant un mécanisme unique
+                var messageKey = $"msg_{message.MessageId}_{DateTime.UtcNow.Ticks}";
+
+                // 1. Envoyer à tous les participants SAUF l'expéditeur via le groupe
+                await Clients.OthersInGroup(conversationId.ToString())
+                    .SendAsync("ReceiveMessage", messageDto);
+
+                // 2. Envoyer à l'expéditeur avec un identifiant unique
+                await Clients.Caller.SendAsync("ReceiveMessageSingle", new
+                {
+                    message = messageDto,
+                    key = messageKey
+                });
+
+                Console.WriteLine($"✅ Message sent - Group: {conversation.Participants.Count} participants");
+
+                // 3. Mettre à jour les conversations pour TOUS les participants
+                foreach (var participant in conversation.Participants)
+                {
+                    var participantId = participant.UserId;
+
+                    // Calculer l'aperçu du message
+                    string lastMessagePreview;
+                    bool isUnread;
+
+                    if (participantId == userId)
+                    {
+                        // Pour l'expéditeur
+                        lastMessagePreview = $"Vous: {message.Content}";
+                        isUnread = false; // L'expéditeur a déjà lu son propre message
+                    }
+                    else
+                    {
+                        // Pour les autres participants
+                        if (conversation.IsGroup)
+                        {
+                            lastMessagePreview = $"{message.Sender.Username}: {message.Content}";
+                        }
+                        else
+                        {
+                            lastMessagePreview = message.Content;
+                        }
+                        isUnread = true; // Non lu pour les autres
+                    }
+
+                    // Créer le DTO de mise à jour
+                    var conversationDto = new ConversationDto
+                    {
+                        ConversationId = conversation.ConversationId,
+                        Name = conversation.Name,
+                        DisplayName = conversation.IsGroup ?
+                            conversation.Name :
+                            conversation.Participants
+                                .Where(p => p.UserId != participantId)
+                                .Select(p => p.User.Username)
+                                .FirstOrDefault() ?? "Unknown",
+                        IsGroup = conversation.IsGroup,
+                        CreatedAt = conversation.CreatedAt,
+                        LastMessage = message.Content,
+                        LastMessageTime = message.SentAt,
+                        LastMessageSenderId = message.SenderId,
+                        LastMessageSenderName = message.Sender.Username,
+                        LastMessagePreview = lastMessagePreview,
+                        // CORRECTION : Le compteur ne s'incrémente que pour les autres
+                        UnreadCount = isUnread ? 1 : 0
+                    };
+
+                    // Envoyer la mise à jour au participant
+                    await Clients.User(participantId.ToString())
+                        .SendAsync("UpdateConversation", conversationDto);
+
+                    Console.WriteLine($"📬 Conversation update sent to participant {participantId} (Unread: {isUnread})");
+                }
+
+                // 4. Marquer le message comme lu pour l'expéditeur immédiatement
+                var messageRead = new MessageRead
+                {
+                    UserId = userId,
+                    MessageId = message.MessageId,
+                    ReadAt = DateTime.UtcNow
+                };
+
+                _context.MessageReads.Add(messageRead);
+                await _context.SaveChangesAsync();
+
+                Console.WriteLine($"✅ Message process completed for user {userId}");
+
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"❌ SendMessage Error: {ex.Message}");
-                await Clients.Caller.SendAsync("Error", new { message = "Error sending message" });
+                Console.WriteLine($"Stack Trace: {ex.StackTrace}");
+
+                await Clients.Caller.SendAsync("Error", new
+                {
+                    message = "Erreur lors de l'envoi du message",
+                    details = ex.Message
+                });
             }
         }
 

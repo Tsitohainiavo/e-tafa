@@ -13,6 +13,7 @@ namespace ChatApp.API.Data
         public DbSet<ConversationParticipant> ConversationParticipants { get; set; }
         public DbSet<BlockedUser> BlockedUsers { get; set; }
         public DbSet<ArchivedConversation> ArchivedConversations { get; set; }
+        public DbSet<MessageRead> MessageReads { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -99,6 +100,21 @@ namespace ChatApp.API.Data
                       .WithMany(c => c.ArchivedConversations)
                       .HasForeignKey(ac => ac.ConversationId)
                       .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<MessageRead>(entity =>
+            {
+                entity.HasKey(mr => new { mr.UserId, mr.MessageId });
+
+                entity.HasOne(mr => mr.User)
+                    .WithMany()
+                    .HasForeignKey(mr => mr.UserId)
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                entity.HasOne(mr => mr.Message)
+                    .WithMany()
+                    .HasForeignKey(mr => mr.MessageId)
+                    .OnDelete(DeleteBehavior.Cascade);
             });
         }
     }
