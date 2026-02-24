@@ -428,6 +428,7 @@ const ChatPage = () => {
                         if (!isOurOwnMessage && !isActiveConversation) {
                             // Incrémenter seulement si ce n'est pas notre message ET qu'on n'est pas dans la conversation
                             newUnreadCount = (currentConv.unreadCount || 0) + 1;
+                            console.log(`Le unreadCount est : ${currentConv.unreadCount}`)
                         } else if (isActiveConversation || isOurOwnMessage) {
                             // Réinitialiser à 0 si c'est notre message ou si la conversation est active
                             newUnreadCount = 0;
